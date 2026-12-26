@@ -1,0 +1,802 @@
+// js/main.js
+// 主循环、输入处理(鼠标 / 键盘)与 UI 绑定
+(function (G) {
+  'use strict';
+  const CFG = G.CONFIG;
+  const T = CFG.TILE;
+  const M = CFG.MARGIN;
+
+  // 设备在界面上的字徽
+  const DEVICE_GLYPH = { extractor: '采', belt: '带', furnace: '炉', wingMachine: '翼', boneAltar: '骨', foundry: '铸' };
+
+  // ---------- DOM 引用 ----------
+  const canvas = document.getElementById('game');
+  const overlay = document.getElementById('overlay');
+  const sidebar = document.getElementById('sidebar');
+  const buildMenuEl = document.getElementById('build-menu');
+  const infoPanelEl = document.getElementById('info-panel');
+  const recipeListEl = document.getElementById('recipe-list');
+  const hpBarEl = document.getElementById('hud-hp-bar');
+  const btnPause = document.getElementById('btn-pause');
+  const btnNextWave = document.getElementById('btn-next-wave');
+  const btnRestart = document.getElementById('btn-restart');
+  const btnSpeed1 = document.getElementById('btn-speed-1');
+  const btnSpeed2 = document.getElementById('btn-speed-2');
+  const btnSpeed3 = document.getElementById('btn-speed-3');
+
+  // ---------- 游戏状态 ----------
+  const state = {
+    world: null,
+    sim: null,
+    renderer: null,
+    paused: false,
+    speed: 1,
+    started: false,       // 是否已点击「开始铸造」
+    gameOverShown: false,
+    acc: 0,
+    buildButtons: {},
+    hudCache: {},
+    view: {
+      tool: null,         // 当前选中的建筑类型;null = 选择模式
+      dir: 0,             // 建造朝向(0 右 / 1 下 / 2 左 / 3 上)
+      selected: null,     // 选中的建筑对象
+      selectedCore: false,
+      hover: null,        // 鼠标所在格 {x, y}
+      drag: null,         // 传送带连铺拖拽 {type:'belt', x, y}
+      rightDrag: false,   // 右键拖拽拆除中
+      recipe: {           // 各设备放置时使用的配方
+        furnace: 'halo',
+        wingMachine: 'wings',
+        boneAltar: 'skeleton',
+        foundry: 'seraphT1',
+      },
+      canPlace: false,
+      ghostGlyph: '',
+    },
+  };
+
+  // ---------- 小工具 ----------
+  function setText(id, text) {
+    if (state.hudCache[id] === text) return;
+    state.hudCache[id] = text;
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  }
+
+  function dirFromDelta(dx, dy) {
+    if (dx === 1) return 0;
+    if (dy === 1) return 1;
+    if (dx === -1) return 2;
+    return 3;
+  }
+
+  function recipeFor(type) {
+    const def = CFG.DEVICES[type];
+    if (!def.recipes) return null;
+    return state.view.recipe[type] || def.recipes[0];
+  }
+
+  // 配方的可读文本:圣光尘×2 + 黄金泪×1 → 光环×1 · 2.4s
+  function recipeFormula(rid) {
+    const r = CFG.RECIPES[rid];
+    const ins = Object.keys(r.inputs).map((k) => CFG.ITEMS[k].name + '×' + r.inputs[k]).join(' + ');
+    let out;
+    if (r.output.type === 'item') out = CFG.ITEMS[r.output.id].name + '×' + r.output.count;
+    else out = CFG.ANGELS[r.output.id].name + '×' + r.output.count;
+    return ins + ' → ' + out + ' · ' + r.time + 's';
+  }
+
+  // ---------- 新游戏 / 重开 ----------
+  function newGame() {
+    const world = new G.World();
+    state.world = world;
+    state.sim = new G.Simulation(world);
+    state.renderer.setWorld(world);
+    const v = state.view;
+    v.tool = null;
+    v.dir = 0;
+    v.selected = null;
+    v.selectedCore = false;
+    v.hover = null;
+    v.drag = null;
+    v.rightDrag = false;
+    v.canPlace = false;
+    v.ghostGlyph = '';
+    state.paused = false;
+    state.speed = 1;
+    state.acc = 0;
+    state.gameOverShown = false;
+    state.hudCache = {};
+    updateBuildStates();
+    refreshInfoPanel();
+    updateHud();
+  }
+
+  // ---------- 建造 / 拆除 ----------
+  function placeBuilding(type, x, y, dir, recipeId) {
+    const w = state.world;
+    const sim = state.sim;
+    const def = CFG.DEVICES[type];
+    if (!w.inBounds(x, y) || w.isCore(x, y) || w.getBuilding(x, y)) {
+      sim.notify('这里无法建造');
+      return { ok: false };
+    }
+    if (type === 'extractor' && !w.getResource(x, y)) {
+      sim.notify('采料机只能放在矿点上');
+      return { ok: false };
+    }
+    if (!sim.canAfford(def.cost)) {
+      sim.notify('信仰配额不足(需要 ' + def.cost + ')');
+      return { ok: false };
+    }
+    sim.spend(def.cost);
+    const b = w.createBuilding(type, x, y, dir, recipeId);
+    return { ok: true, building: b };
+  }
+
+  function demolishAt(x, y) {
+    const w = state.world;
+    const sim = state.sim;
+    const b = w.getBuilding(x, y);
+    if (!b) return false;
+    if (zombieSelected(b)) state.view.selected = null;
+    w.removeBuilding(x, y);
+    const refund = Math.floor(b.def.cost * CFG.REFUND_RATE);
+    sim.addFaith(refund);
+    sim.addFloatText(x + 0.5, y + 0.3, '+' + refund + ' 返还', '#b8e986');
+    return true;
+  }
+
+  // 用于判断选中的建筑是否还在世界里(即使已被移除,引用不会自动清空)
+  function zombieSelected(b) {
+    return !state.world.getBuilding(b.x, b.y) || state.world.getBuilding(b.x, b.y) !== b;
+  }
+
+  // 检查当前光标位置能否放置工具
+  function updateGhostInfo() {
+    const v = state.view;
+    v.canPlace = false;
+    v.ghostGlyph = '';
+    if (!v.tool || !v.hover) return;
+    const w = state.world;
+    const x = v.hover.x;
+    const y = v.hover.y;
+    let ok = w.inBounds(x, y) && !w.isCore(x, y) && !w.getBuilding(x, y);
+    if (ok && v.tool === 'extractor' && !w.getResource(x, y)) ok = false;
+    if (ok && !state.sim.canAfford(CFG.DEVICES[v.tool].cost)) ok = false;
+    // 已存在同类型多配方设备时,点击是切换配方,预览也显示为可点
+    const existing = w.getBuilding(x, y);
+    if (!ok && existing && existing.type === v.tool && existing.def.recipes && existing.def.recipes.length > 1) ok = true;
+    v.canPlace = ok;
+    v.ghostGlyph = DEVICE_GLYPH[v.tool] || '';
+  }
+
+  // ---------- 工具选择 ----------
+  function selectTool(type) {
+    const v = state.view;
+    v.tool = (v.tool === type) ? null : type;
+    v.drag = null;
+    v.selected = null;
+    v.selectedCore = false;
+    updateBuildStates();
+    refreshInfoPanel();
+  }
+
+  // ---------- 鼠标输入 ----------
+  function cellFromEvent(e) {
+    const r = canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return null;
+    const cx = (e.clientX - r.left) / r.width * canvas.width;
+    const cy = (e.clientY - r.top) / r.height * canvas.height;
+    return {
+      x: Math.floor((cx - M) / T),
+      y: Math.floor((cy - M) / T),
+    };
+  }
+
+  function onPointerDown(e) {
+    if (!state.started || state.sim.gameOver) return;
+    const v = state.view;
+    const w = state.world;
+    const sim = state.sim;
+    const c = cellFromEvent(e);
+    v.hover = (c && w.inBounds(c.x, c.y)) ? c : null;
+
+    // 右键:拆除建筑;点在空地则取消当前工具 / 选择
+    if (e.button === 2) {
+      e.preventDefault();
+      let removed = false;
+      if (v.hover) removed = demolishAt(v.hover.x, v.hover.y);
+      v.rightDrag = removed;
+      if (!removed) {
+        v.tool = null;
+        v.selected = null;
+        v.selectedCore = false;
+        v.drag = null;
+        updateBuildStates();
+      }
+      refreshInfoPanel();
+      return;
+    }
+    if (e.button !== 0 || !v.hover) return;
+    const x = v.hover.x;
+    const y = v.hover.y;
+    const existing = w.getBuilding(x, y);
+
+    if (v.tool) {
+      const type = v.tool;
+      // 点击同类型多配方设备 → 切换配方
+      if (existing && existing.type === type && existing.def.recipes && existing.def.recipes.length > 1) {
+        const rid = recipeFor(type);
+        if (sim.setRecipe(existing, rid)) {
+          sim.addFloatText(x + 0.5, y - 0.1, '切换为 ' + CFG.RECIPES[rid].name, '#ffe6a8');
+        }
+        v.selected = existing;
+        v.selectedCore = false;
+      } else {
+        const res = placeBuilding(type, x, y, v.dir, recipeFor(type));
+        if (res.ok) {
+          v.selected = null;
+          v.selectedCore = false;
+          if (type === 'belt') v.drag = { type: 'belt', x: x, y: y };
+        }
+      }
+    } else {
+      // 选择模式:选中建筑或核心
+      v.selected = existing || null;
+      v.selectedCore = !existing && w.isCore(x, y);
+    }
+    refreshInfoPanel();
+  }
+
+  function onPointerMove(e) {
+    if (!state.world) return;
+    const v = state.view;
+    const w = state.world;
+    const c = cellFromEvent(e);
+    v.hover = (c && w.inBounds(c.x, c.y)) ? c : null;
+
+    // 右键拖拽连续拆除
+    if (v.rightDrag && (e.buttons & 2)) {
+      if (v.hover && demolishAt(v.hover.x, v.hover.y)) refreshInfoPanel();
+      return;
+    }
+
+    // 左键拖拽连续铺传送带(自动转向)
+    if (v.drag && v.drag.type === 'belt' && (e.buttons & 1)) {
+      if (!c) return;
+      const d = v.drag;
+      if (c.x === d.x && c.y === d.y) return;
+      const dx = c.x - d.x;
+      const dy = c.y - d.y;
+      if (!w.inBounds(c.x, c.y)) return;
+      if (Math.abs(dx) + Math.abs(dy) === 1) {
+        const dir = dirFromDelta(dx, dy);
+        const last = w.getBuilding(d.x, d.y);
+        if (last && last.type === 'belt') last.dir = dir;   // 上一格转向指向新格
+        const res = placeBuilding('belt', c.x, c.y, dir);
+        if (res.ok) {
+          d.x = c.x;
+          d.y = c.y;
+        } else {
+          v.drag = null;
+        }
+      } else {
+        // 跳到了不相邻的格子,结束拖拽链
+        v.drag = null;
+      }
+    }
+  }
+
+  function onPointerUp() {
+    state.view.drag = null;
+    state.view.rightDrag = false;
+  }
+
+  function onWheel(e) {
+    if (!state.view.tool) return;
+    e.preventDefault();
+    state.view.dir = (state.view.dir + (e.deltaY > 0 ? 1 : 3)) % 4;
+    refreshInfoPanel();
+  }
+
+  // ---------- 键盘输入 ----------
+  function onKeyDown(e) {
+    const k = e.key.toLowerCase();
+    if (k === ' ' || k === 'tab' || k.indexOf('arrow') === 0) e.preventDefault();
+
+    if (!state.started) {
+      if (k === 'enter' || k === ' ') startGame();
+      return;
+    }
+    if (k === ' ') { togglePause(); return; }
+    if (k === '1') { setSpeed(1); return; }
+    if (k === '2') { setSpeed(2); return; }
+    if (k === '3') { setSpeed(3); return; }
+    if (k === 'escape') {
+      const v = state.view;
+      v.tool = null;
+      v.selected = null;
+      v.selectedCore = false;
+      v.drag = null;
+      updateBuildStates();
+      refreshInfoPanel();
+      return;
+    }
+    if (k === 'f') {
+      state.view.dir = (state.view.dir + 1) % 4;
+      refreshInfoPanel();
+      return;
+    }
+    if (state.sim.gameOver) return;
+    for (const type of CFG.BUILD_ORDER) {
+      if (CFG.DEVICES[type].hotkey.toLowerCase() === k) {
+        selectTool(type);
+        return;
+      }
+    }
+  }
+
+  // ---------- 暂停 / 速度 / 重开 ----------
+  function togglePause() {
+    if (!state.started || state.sim.gameOver) return;
+    state.paused = !state.paused;
+    updateOverlay();
+    updateHud();
+  }
+
+  function setSpeed(n) {
+    if (!state.started) return;
+    state.speed = n;
+    updateHud();
+  }
+
+  function startGame() {
+    state.started = true;
+    hideOverlay();
+    updateHud();
+  }
+
+  function restartGame() {
+    if (!window.confirm('确定要重新开始吗?当前工厂进度会丢失。')) return;
+    newGame();
+    state.started = true;
+    hideOverlay();
+    updateHud();
+  }
+
+  // ---------- 覆盖层(欢迎 / 暂停 / 失败) ----------
+  function hideOverlay() {
+    overlay.className = '';
+    overlay.innerHTML = '';
+  }
+
+  function showWelcome() {
+    overlay.className = 'show';
+    overlay.innerHTML =
+      '<div class="card">' +
+      '<div class="card-orn">✦ ✦ ✦</div>' +
+      '<h1>炽天工坊</h1>' +
+      '<p class="sub">第五重天 · 天使铸造厂</p>' +
+      '<p>人类军队正从右侧云海逼近。在矿点上放置<b>采料机</b>,用<b>传送带</b>把八种神圣原料送进<b>圣光熔炉 / 铸翼机 / 祭骨台</b>,制成<b>骨架、羽翼、光环、灵魂核</b>,再送进<b>铸造台</b>铸出<b>侍天使</b>迎击敌人。</p>' +
+      '<p>击杀敌人获得<b>信仰配额</b>,用来建造更多设备;守不住<b>工坊核心</b>(左侧圣殿)就会陷落。</p>' +
+      '<div class="keys">' +
+      '<span><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd><kbd>Y</kbd> 选择建筑</span>' +
+      '<span><kbd>左键</kbd> 建造 / 选中 · 拖动连铺</span>' +
+      '<span><kbd>右键</kbd> 拆除 / 取消工具</span>' +
+      '<span><kbd>F</kbd> / <kbd>滚轮</kbd> 旋转</span>' +
+      '<span><kbd>空格</kbd> 暂停</span>' +
+      '<span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切换速度</span>' +
+      '</div>' +
+      '<button class="big-btn" data-action="start">开始铸造</button>' +
+      '</div>';
+  }
+
+  function showGameOver() {
+    const sim = state.sim;
+    overlay.className = 'show gameover';
+    overlay.innerHTML =
+      '<div class="card">' +
+      '<div class="card-orn">✦ ✦ ✦</div>' +
+      '<h1>工坊陷落</h1>' +
+      '<p>人类军队攻破了圣殿,第五重天的钟声沉寂了……</p>' +
+      '<p class="stats-line">坚守到第 ' + sim.wave + ' 波 · 累计击退 ' + sim.kills + ' 名敌人 · 铸出 ' + sim.angels.length + ' 名侍天使</p>' +
+      '<button class="big-btn" data-action="restart">重新铸造</button>' +
+      '</div>';
+  }
+
+  function updateOverlay() {
+    if (!state.started || state.sim.gameOver) return;
+    if (state.paused) {
+      overlay.className = 'show paused';
+      overlay.innerHTML = '<div class="pill">⏸ 已暂停 · 按空格继续</div>';
+    } else {
+      hideOverlay();
+    }
+  }
+
+  // ---------- HUD ----------
+  function updateHud() {
+    const sim = state.sim;
+    if (!sim) return;
+    setText('hud-faith', String(Math.floor(sim.faith)));
+    setText('hud-angels', String(sim.angels.length));
+    setText('hud-enemies', String(sim.enemies.length));
+
+    let waveText;
+    if (sim.gameOver) waveText = '工坊陷落';
+    else if (sim.phase === 'prep') waveText = '第 ' + (sim.wave + 1) + ' 波 · ' + Math.ceil(Math.max(0, sim.prepTimer)) + 's';
+    else waveText = '第 ' + sim.wave + ' 波';
+    setText('hud-wave', waveText);
+
+    const hpRatio = sim.coreHp / CFG.CORE.maxHp;
+    setText('hud-hp', Math.ceil(sim.coreHp) + ' / ' + CFG.CORE.maxHp);
+    if (hpBarEl) {
+      hpBarEl.style.width = (hpRatio * 100).toFixed(1) + '%';
+      hpBarEl.classList.toggle('low', hpRatio <= 0.3);
+    }
+
+    btnPause.textContent = state.paused ? '▶ 继续' : '⏸ 暂停';
+    btnPause.classList.toggle('active', state.paused);
+    btnSpeed1.classList.toggle('active', state.speed === 1);
+    btnSpeed2.classList.toggle('active', state.speed === 2);
+    btnSpeed3.classList.toggle('active', state.speed === 3);
+    btnNextWave.classList.toggle('hidden', !(state.started && !sim.gameOver && sim.phase === 'prep'));
+
+    // 建造按钮的可负担状态
+    for (const type of CFG.BUILD_ORDER) {
+      const btn = state.buildButtons[type];
+      if (!btn) continue;
+      btn.classList.toggle('active', state.view.tool === type);
+      btn.classList.toggle('poor', !sim.canAfford(CFG.DEVICES[type].cost));
+    }
+  }
+
+  // ---------- 侧边栏:建造菜单 ----------
+  function buildBuildMenu() {
+    if (!buildMenuEl) return;
+    buildMenuEl.innerHTML = '';
+    for (const type of CFG.BUILD_ORDER) {
+      const def = CFG.DEVICES[type];
+      const btn = document.createElement('button');
+      btn.className = 'build-btn';
+      btn.type = 'button';
+      btn.dataset.tool = type;
+      const sub = def.category + ((def.recipes && def.recipes.length > 1) ? ' · 双配方' : '');
+      btn.innerHTML =
+        '<span class="b-glyph g-' + type + '">' + DEVICE_GLYPH[type] + '</span>' +
+        '<span class="b-text"><span class="b-name">' + def.name + '</span><span class="b-desc">' + sub + '</span></span>' +
+        '<span class="b-cost"><i>✦</i>' + def.cost + '</span>' +
+        '<kbd class="b-key">' + def.hotkey + '</kbd>';
+      btn.addEventListener('click', () => selectTool(type));
+      buildMenuEl.appendChild(btn);
+      state.buildButtons[type] = btn;
+    }
+  }
+
+  function updateBuildStates() {
+    for (const type of CFG.BUILD_ORDER) {
+      const btn = state.buildButtons[type];
+      if (btn) btn.classList.toggle('active', state.view.tool === type);
+    }
+  }
+
+  // ---------- 侧边栏:配方速查(静态) ----------
+  function buildRecipeList() {
+    if (!recipeListEl) return;
+    const parts = ['halo', 'soulCore', 'wings', 'skeleton'];
+    const units = ['seraphT1'];
+    let h = '<div class="rl-group"><div class="rl-title">原料 → 中间件</div>';
+    for (const rid of parts) {
+      const r = CFG.RECIPES[rid];
+      h += '<div class="rl-row">' + recipeFormula(rid) + ' <span class="dim">(' + CFG.DEVICES[r.device].name + ' ' + CFG.DEVICES[r.device].hotkey + ')</span></div>';
+    }
+    h += '</div><div class="rl-group"><div class="rl-title">最终铸造</div>';
+    for (const rid of units) {
+      const r = CFG.RECIPES[rid];
+      h += '<div class="rl-row">' + recipeFormula(rid) + ' <span class="dim">(' + CFG.DEVICES[r.device].name + ' ' + CFG.DEVICES[r.device].hotkey + ')</span></div>';
+    }
+    h += '</div><div class="rl-group"><div class="rl-title">提示</div>' +
+      '<div class="rl-row dim">设备箭头方向是输出口;原料从任意一侧的传送带送入即可。</div>' +
+      '<div class="rl-row dim">矿点上的字:血·尘·骨·棉·泪·油·饼·灰</div></div>';
+    recipeListEl.innerHTML = h;
+  }
+
+  // ---------- 侧边栏:信息面板 ----------
+  function recipeButtonsHtml(deviceType, currentRid, action) {
+    const def = CFG.DEVICES[deviceType];
+    let h = '<div class="recipe-opts">';
+    for (const rid of def.recipes) {
+      const r = CFG.RECIPES[rid];
+      h += '<button type="button" class="recipe-btn' + (rid === currentRid ? ' active' : '') + '" data-action="' + action +
+        '" data-device="' + deviceType + '" data-recipe="' + rid + '">' +
+        '<span class="r-name">' + r.name + '</span><span class="r-formula">' + recipeFormula(rid) + '</span></button>';
+    }
+    h += '</div>';
+    return h;
+  }
+
+  function toolInfoHtml(type) {
+    const def = CFG.DEVICES[type];
+    let h = '<div class="info-title">' + def.name + '<span class="tag">' + def.category + '</span></div>';
+    h += '<div class="info-line">造价:<b class="cost">✦ ' + def.cost + '</b> 信仰 · 快捷键 <kbd>' + def.hotkey + '</kbd></div>';
+    h += '<div class="info-line dim">' + def.desc + '</div>';
+    if (def.recipes && def.recipes.length > 1) {
+      h += '<div class="buf-title">选择配方(点击已建成的同种设备也可切换)</div>';
+      h += recipeButtonsHtml(type, state.view.recipe[type] || def.recipes[0], 'pick-recipe');
+    } else if (def.recipes) {
+      h += '<div class="info-line">配方:' + recipeFormula(def.recipes[0]) + '</div>';
+    } else if (type === 'belt') {
+      h += '<div class="info-line">当前等级:T1 · 速度 ' + CFG.BELT_LEVELS[0].speed + ' 格/秒</div>';
+    } else if (type === 'extractor') {
+      h += '<div class="info-line">采集间隔:' + def.speed + 's · 缓存上限:' + def.buffer + '</div>';
+    }
+    h += '<div class="info-line dim">朝向:' + CFG.DIRS[state.view.dir].name + '(F / 滚轮旋转)</div>';
+    return h;
+  }
+
+  function buildingInfoHtml(b) {
+    let h = '<div class="info-title">' + b.def.name + '<span class="info-coord">(' + (b.x + 1) + ', ' + (b.y + 1) + ')</span></div>';
+    h += '<div class="info-line">朝向:' + CFG.DIRS[b.dir].name + '(箭头方向为输出口)</div>';
+    if (b.type === 'extractor') {
+      const res = CFG.RESOURCES[b.resource];
+      if (res) h += '<div class="info-line">产出:<span class="dot" style="background:' + res.color + '"></span> ' + res.name + '</div>';
+      h += '<div class="info-line">缓存:' + b.buffer.length + ' / ' + b.def.buffer + '</div>';
+      h += '<div class="info-line dim">' + b.def.desc + '</div>';
+    } else if (b.type === 'belt') {
+      h += '<div class="info-line">等级:T' + b.tier + ' · 速度 ' + b.speed + ' 格/秒</div>';
+      const names = b.items.map((it) => CFG.ITEMS[it.id].name);
+      h += '<div class="info-line">携带物品:' + (names.length ? names.join('、') : '空') + '</div>';
+      h += '<div class="info-line dim">' + b.def.desc + '</div>';
+    } else {
+      const r = CFG.RECIPES[b.recipeId];
+      if (!r) return h;
+      h += recipeButtonsHtml(b.type, b.recipeId, 'switch-recipe');
+      h += '<div class="buf-title">输入缓存(上限 ' + CFG.INPUT_CAP + ')</div>';
+      for (const k in r.inputs) {
+        const cur = b.inputs[k] || 0;
+        const need = r.inputs[k];
+        const item = CFG.ITEMS[k];
+        const pct = Math.min(100, cur / CFG.INPUT_CAP * 100);
+        h += '<div class="buf-row"><span class="dot" style="background:' + item.color + '"></span>' +
+          '<span class="buf-name">' + item.name + '</span>' +
+          '<span class="buf-bar"><i style="width:' + pct.toFixed(0) + '%;background:' + item.color + '"></i></span>' +
+          '<span class="buf-num">' + cur + '/' + CFG.INPUT_CAP + '</span>' +
+          '<span class="buf-need">需' + need + '</span></div>';
+      }
+      if (b.outputId) {
+        const outItem = CFG.ITEMS[b.outputId];
+        h += '<div class="info-line">产出缓存:' + outItem.name + ' ' + (b.output[b.outputId] || 0) + ' / ' + CFG.OUTPUT_CAP + '</div>';
+      }
+      // 状态
+      let st;
+      if (b.crafting) {
+        st = '生产中 ' + Math.floor(b.progress / r.time * 100) + '%';
+      } else {
+        let missing = false;
+        for (const k in r.inputs) {
+          if ((b.inputs[k] || 0) < r.inputs[k]) { missing = true; break; }
+        }
+        if (missing) st = '等待原料';
+        else if (b.outputId && (b.output[b.outputId] || 0) >= CFG.OUTPUT_CAP) st = '输出堵塞';
+        else st = '待命';
+      }
+      h += '<div class="info-line">状态:<b>' + st + '</b> · 累计产出 ' + (b.produced || 0) + '</div>';
+      if (r.output.type === 'unit' && CFG.ANGELS[r.output.id]) {
+        h += '<div class="info-line dim">' + CFG.ANGELS[r.output.id].desc + '</div>';
+      }
+    }
+    h += '<div class="info-line dim">右键拆除并返还 ' + Math.floor(b.def.cost * CFG.REFUND_RATE) + ' 信仰</div>';
+    return h;
+  }
+
+  function hoverInfoHtml() {
+    const v = state.view;
+    if (!v.hover) return '<div class="info-line dim">把鼠标移到网格上查看;左键建造或选中建筑。</div>';
+    const w = state.world;
+    const hx = v.hover.x;
+    const hy = v.hover.y;
+    const b = w.getBuilding(hx, hy);
+    if (b) {
+      return '<div class="info-title">' + b.def.name + '<span class="info-coord">(' + (hx + 1) + ', ' + (hy + 1) + ')</span></div>' +
+        '<div class="info-line dim">左键选中查看详情;右键拆除</div>';
+    }
+    const resId = w.getResource(hx, hy);
+    if (resId) {
+      const res = CFG.RESOURCES[resId];
+      return '<div class="info-title">矿点 · <span class="dot" style="background:' + res.color + '"></span> ' + res.name + '</div>' +
+        '<div class="info-line dim">' + res.desc + '</div>' +
+        '<div class="info-line">用采料机(<kbd>Q</kbd>)采集</div>';
+    }
+    if (w.isCore(hx, hy)) {
+      return '<div class="info-title">工坊核心</div>' +
+        '<div class="info-line">工厂生命:' + Math.ceil(state.sim.coreHp) + ' / ' + CFG.CORE.maxHp + '</div>' +
+        '<div class="info-line dim">被人类军队攻破即告失败</div>';
+    }
+    return '<div class="info-line dim">空地 (' + (hx + 1) + ', ' + (hy + 1) + ')</div>';
+  }
+
+  function refreshInfoPanel() {
+    if (!infoPanelEl || !state.world) return;
+    const v = state.view;
+    let h;
+    if (v.tool) {
+      h = toolInfoHtml(v.tool);
+    } else if (v.selected && !zombieSelected(v.selected)) {
+      h = buildingInfoHtml(v.selected);
+    } else if (v.selectedCore) {
+      h = '<div class="info-title">工坊核心</div>' +
+        '<div class="info-line">工厂生命:' + Math.ceil(state.sim.coreHp) + ' / ' + CFG.CORE.maxHp + '</div>' +
+        '<div class="info-line dim">人类军队正从右侧云海逼近。</div>';
+    } else {
+      h = hoverInfoHtml();
+    }
+    infoPanelEl.innerHTML = h;
+  }
+
+  // ---------- 事件绑定 ----------
+  function bindEvents() {
+    // 画布:鼠标
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('pointerleave', () => { state.view.hover = null; });
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('blur', onPointerUp);
+    window.addEventListener('keydown', onKeyDown);
+
+    // HUD 按钮
+    btnPause.addEventListener('click', togglePause);
+    btnNextWave.addEventListener('click', () => { if (state.started) state.sim.startWaveNow(); });
+    btnRestart.addEventListener('click', restartGame);
+    btnSpeed1.addEventListener('click', () => setSpeed(1));
+    btnSpeed2.addEventListener('click', () => setSpeed(2));
+    btnSpeed3.addEventListener('click', () => setSpeed(3));
+
+    // 覆盖层按钮(欢迎 / 重开)
+    overlay.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const act = btn.dataset.action;
+      if (act === 'start') startGame();
+      else if (act === 'restart') restartGame();
+    });
+
+    // 侧边栏:配方选择按钮(用 pointerdown,避免面板定时刷新时吞掉点击)
+    sidebar.addEventListener('pointerdown', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      e.preventDefault();
+      const act = btn.dataset.action;
+      const v = state.view;
+      const sim = state.sim;
+      const device = btn.dataset.device;
+      const rid = btn.dataset.recipe;
+      if (act === 'pick-recipe') {
+        v.recipe[device] = rid;
+        refreshInfoPanel();
+      } else if (act === 'switch-recipe') {
+        if (v.selected && v.selected.type === device) {
+          if (sim.setRecipe(v.selected, rid)) {
+            sim.addFloatText(v.selected.x + 0.5, v.selected.y - 0.1, '切换为 ' + CFG.RECIPES[rid].name, '#ffe6a8');
+          }
+        }
+        if (v.tool === device) v.recipe[device] = rid;
+        refreshInfoPanel();
+      }
+    });
+
+    canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+  }
+
+  // ---------- 主循环 ----------
+  let lastTs = 0;
+  let lastPanelTs = 0;
+
+  function frame(ts) {
+    if (!lastTs) lastTs = ts;
+    let real = (ts - lastTs) / 1000;
+    lastTs = ts;
+    if (real > 0.1) real = 0.1;   // 切后台等长帧限制
+
+    const sim = state.sim;
+    if (state.started && !state.paused && !sim.gameOver) {
+      state.acc += real * state.speed;
+      const STEP = 1 / 60;
+      let n = 0;
+      while (state.acc >= STEP && n < 15) {
+        sim.update(STEP);
+        state.acc -= STEP;
+        n++;
+      }
+      if (n >= 15) state.acc = 0;
+      if (sim.gameOver && !state.gameOverShown) {
+        state.gameOverShown = true;
+        showGameOver();
+      }
+    }
+
+    updateGhostInfo();
+    state.renderer.draw(sim, state.view, ts / 1000);
+    updateHud();
+
+    // 信息面板每 180ms 刷新一次(显示进度、缓存等动态数据)
+    if (ts - lastPanelTs > 180) {
+      lastPanelTs = ts;
+      refreshInfoPanel();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- 演示模式(地址后加 #demo 时触发,用于展示与自测) ----------
+  function runDemo() {
+    startGame();
+    const sim = state.sim;
+    const w = state.world;
+    sim.faith = 9999;
+    const put = (type, x, y, dir, rid) => placeBuilding(type, x, y, dir, rid);
+    put('foundry', 19, 9, 0, 'seraphT1');
+    put('furnace', 19, 8, 1, 'halo');
+    put('furnace', 19, 10, 3, 'soulCore');
+    put('wingMachine', 18, 9, 0, 'wings');
+    put('boneAltar', 20, 9, 2, 'skeleton');
+    for (let x = 13; x <= 17; x++) put('belt', x, 9, 0);
+    // 给四台设备预填一批原料
+    const feed = (bx, by, items) => {
+      const b = w.getBuilding(bx, by);
+      if (!b) return;
+      for (const [id, n] of items) {
+        for (let i = 0; i < n; i++) sim.machineAccept(b, id);
+      }
+    };
+    feed(19, 8, [['lightDust', 2], ['goldenTear', 1], ['lightDust', 2], ['goldenTear', 1]]);
+    feed(19, 10, [['holyBlood', 2], ['communionBread', 1], ['holyBlood', 2], ['communionBread', 1]]);
+    feed(18, 9, [['cloudCotton', 2], ['holyOil', 1], ['cloudCotton', 2], ['holyOil', 1]]);
+    feed(20, 9, [['priestBone', 2], ['sinAsh', 1], ['priestBone', 2], ['sinAsh', 1]]);
+    // 传送带上摆一些物品
+    const b14 = w.getBuilding(14, 9);
+    const b15 = w.getBuilding(15, 9);
+    if (b14) { sim.beltInsert(b14, 'cloudCotton', 0.1); sim.beltInsert(b14, 'cloudCotton', 0.5); }
+    if (b15) { sim.beltInsert(b15, 'holyOil', 0.05); sim.beltInsert(b15, 'holyOil', 0.45); }
+    // 待命天使 + 一队来袭敌人
+    sim.spawnAngel('angel_t1', 23.5, 6.5);
+    sim.spawnAngel('angel_t1', 24.5, 12.5);
+    sim.wave = 1;
+    sim.phase = 'prep';
+    sim.prepTimer = 30;
+    sim.spawnEnemy('infantry', 6);
+    sim.spawnEnemy('tank', 12);
+    sim.spawnEnemy('infantry', 3);
+    const en = sim.enemies;
+    if (en[0]) en[0].x = 27.5;
+    if (en[1]) en[1].x = 26.0;
+    if (en[2]) { en[2].x = 28.5; en[2].y = 3.5; en[2].laneY = 3.5; }
+  }
+
+  // ---------- 启动 ----------
+  function init() {
+    canvas.width = CFG.COLS * T + M * 2;
+    canvas.height = CFG.ROWS * T + M * 2;
+    state.renderer = new G.Renderer(canvas);
+    buildBuildMenu();
+    buildRecipeList();
+    bindEvents();
+    newGame();
+    if (location.hash === '#demo') {
+      runDemo();
+    } else {
+      showWelcome();
+    }
+    updateHud();
+    requestAnimationFrame(frame);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
