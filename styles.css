@@ -518,8 +518,7 @@ body.modal-open .touch-float { display: none !important; }
     gap: 3px;
     position: absolute;
     right: 6px;
-    top: 50%;
-    transform: translateY(-50%);
+    bottom: 62px;
     z-index: 11;
     padding: 4px;
     border-radius: 14px;
@@ -555,8 +554,9 @@ body.modal-open .touch-float { display: none !important; }
     cursor: pointer;
     touch-action: manipulation;
   }
-  #touch-bar { display: flex; flex-direction: column; gap: 4px; }
-  .touch-float .tb-btn { width: 50px; min-height: 40px; }
+  /* 两列紧凑排布,减少对地图的遮挡 */
+  #touch-bar { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+  .touch-float .tb-btn { width: 48px; min-height: 38px; }
 }
 
 /* 窄屏 / 竖屏:地图全屏布局 + 底部可折叠「建造 / 信息」面板 */
@@ -610,6 +610,9 @@ body.modal-open .touch-float { display: none !important; }
     width: 100%;
     max-height: 66dvh;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -640,7 +643,7 @@ body.modal-open .touch-float { display: none !important; }
     font-weight: 800;
     letter-spacing: 1px;
     cursor: pointer;
-    touch-action: manipulation;
+    touch-action: none;
     flex-shrink: 0;
   }
   .sheet-toggle .st-icon { font-size: 16px; }

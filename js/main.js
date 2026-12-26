@@ -47,6 +47,8 @@
   const tbCancel = document.getElementById('tb-cancel');
   const tbZoomIn = document.getElementById('tb-zoom-in');
   const tbZoomOut = document.getElementById('tb-zoom-out');
+  const tbFit = document.getElementById('tb-fit');
+  const tbFitLabel = document.getElementById('tb-fit-label');
   // 手机端:底部可折叠「建造/信息」面板 + 可拖动操作悬浮窗
   const sheetEl = document.getElementById('sidebar');
   const sheetToggle = document.getElementById('sheet-toggle');
@@ -83,6 +85,8 @@
       drag: null,         // 传送带连铺拖拽 {type:'belt', x, y}
       rightDrag: false,   // 右键拖拽拆除中
       panMode: false,     // 触屏「移动视图」模式:拖动平移,双指捏合缩放
+      fit: null,          // 手机地图显示方式:null=自动(竖屏全览/横屏铺满)、'cover' 铺满、'contain' 全览
+      pendingTap: null,   // 选择模式下的触屏手势(轻点选中 / 滑动平移 / 双指缩放)
       cam: { zoom: 1, x: 0, y: 0 },   // 视图相机(仅影响显示,不影响逻辑)
       activePointer: null,            // 当前按下的指针 id(兼容触屏拖拽)
       activeButton: 0,
@@ -215,6 +219,7 @@
     v.canPlace = false;
     v.ghostGlyph = '';
     v.panMode = false;
+    v.pendingTap = null;
     v.cam.zoom = 1;
     v.cam.x = 0;
     v.cam.y = 0;
@@ -325,6 +330,7 @@
     v.tool = (v.tool === type) ? null : type;
     v.panMode = false;
     v.panDrag = null;
+    v.pendingTap = null;
     v.touches.clear();
     v.drag = null;
     v.rightDrag = false;
@@ -345,6 +351,7 @@
     v.drag = null;
     v.rightDrag = false;
     v.panDrag = null;
+    v.pendingTap = null;
     v.touches.clear();
     v.activePointer = null;
     v.activeButton = 0;
@@ -362,6 +369,7 @@
     v.drag = null;
     v.rightDrag = false;
     v.panDrag = null;
+    v.pendingTap = null;
     v.touches.clear();
     v.activePointer = null;
     v.activeButton = 0;
@@ -376,16 +384,37 @@
     return window.matchMedia('(max-width: 1100px)').matches;
   }
 
-  // 手机 / 窄屏:让画布按 cover 方式等比放大铺满舞台(地图尽量全屏,可在「移动」模式下平移查看)
+  // 手机地图显示方式:
+  //   自动(null):竖屏 → 全览(整张地图完整显示,不裁剪);横屏 → 铺满(等比放大铺满屏幕,裁剪较少)
+  //   也可通过悬浮窗「⛶」按钮手动切换 'cover' 铺满 / 'contain' 全览
+  function effectiveFit(w, h) {
+    const f = state.view.fit;
+    if (f === 'cover' || f === 'contain') return f;
+    return (w / h) >= 1.15 ? 'cover' : 'contain';
+  }
+
+  function updateFitBtn() {
+    if (!tbFitLabel || !wrapEl) return;
+    const r = wrapEl.getBoundingClientRect();
+    const eff = effectiveFit(Math.max(1, r.width), Math.max(1, r.height));
+    const txt = eff === 'cover' ? '铺满' : '全览';
+    if (tbFitLabel.textContent !== txt) tbFitLabel.textContent = txt;
+    if (tbFit) tbFit.classList.toggle('active', eff === 'cover');
+  }
+
+  // 手机 / 窄屏:按 全览(contain)或 铺满(cover)计算画布显示尺寸
   function layoutCanvas() {
     if (!wrapEl) return;
     if (isMobileLayout()) {
       const r = wrapEl.getBoundingClientRect();
       const w = Math.max(120, r.width);
       const h = Math.max(120, r.height);
-      const sc = Math.max(w / canvas.width, h / canvas.height);
-      canvas.style.width = Math.ceil(canvas.width * sc) + 'px';
-      canvas.style.height = Math.ceil(canvas.height * sc) + 'px';
+      const fit = effectiveFit(w, h);
+      const sc = (fit === 'cover')
+        ? Math.max(w / canvas.width, h / canvas.height)
+        : Math.min(w / canvas.width, h / canvas.height);
+      canvas.style.width = Math.max(1, Math.floor(canvas.width * sc)) + 'px';
+      canvas.style.height = Math.max(1, Math.floor(canvas.height * sc)) + 'px';
       canvas.style.maxWidth = 'none';
       canvas.style.maxHeight = 'none';
     } else {
@@ -395,6 +424,51 @@
       canvas.style.maxHeight = '';
     }
     clampCamera();
+    updateFitBtn();
+  }
+
+  // 切换 全览 / 铺满(仅手机 / 窄屏生效)
+  function toggleFit() {
+    const v = state.view;
+    if (!wrapEl) return;
+    const r = wrapEl.getBoundingClientRect();
+    const eff = effectiveFit(Math.max(1, r.width), Math.max(1, r.height));
+    v.fit = (eff === 'cover') ? 'contain' : 'cover';
+    v.cam.zoom = 1;
+    v.cam.x = 0;
+    v.cam.y = 0;
+    layoutCanvas();
+  }
+
+  // 平移 / 捏合手势的统一处理(移动模式与选择模式共用)
+  // pinchOnly=true 时不允许单指平移(由调用方单独处理轻点 / 滑动)
+  function handleViewGesture(e, p, pinchOnly) {
+    const v = state.view;
+    if (e.pointerType === 'touch' && p) v.touches.set(e.pointerId, { x: p.px, y: p.py });
+    const pd = v.panDrag;
+    if (!pd) return;
+    const cam = v.cam;
+    if (v.touches.size >= 2) {
+      // 双指捏合:按两指距离缩放,并按中点移动跟随平移
+      const pts = Array.from(v.touches.values());
+      const a = pts[0], b = pts[1];
+      const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      if (!pd.pinch) {
+        pd.pinch = { dist: dist, midX: mx, midY: my, zoom: cam.zoom, camX: cam.x, camY: cam.y };
+        return;
+      }
+      const p0 = pd.pinch;
+      const nz = Math.max(1, Math.min(3, p0.zoom * dist / p0.dist));
+      cam.zoom = nz;
+      cam.x = p0.midX - (p0.midX - p0.camX) * (nz / p0.zoom) + (mx - p0.midX);
+      cam.y = p0.midY - (p0.midY - p0.camY) * (nz / p0.zoom) + (my - p0.midY);
+      clampCamera();
+    } else if (!pinchOnly && p && e.pointerId === pd.pointerId) {
+      cam.x = pd.camX + (p.px - pd.px);
+      cam.y = pd.camY + (p.py - pd.py);
+      clampCamera();
+    }
   }
 
   // 相机(缩放 / 平移视图,仅影响画布显示)
@@ -497,6 +571,39 @@
       return;
     }
 
+    // 触屏「选择」模式(v.tool 为空):单指滑动平移地图 / 双指捏合缩放 / 轻点选中建筑
+    // (轻点动作在 onPointerUp 中、且未发生滑动时才执行选中)
+    if (!v.tool && e.pointerType === 'touch' && e.button === 0) {
+      const p = canvasPosFromEvent(e);
+      if (!p) return;
+      v.touches.set(e.pointerId, { x: p.px, y: p.py });
+      if (v.touches.size >= 2) {
+        // 第二根手指按下 → 进入双指捏合缩放(取消本次轻点)
+        v.pendingTap = null;
+        const pts = Array.from(v.touches.values());
+        const a = pts[0], b = pts[1];
+        v.panDrag = {
+          pointerId: e.pointerId, px: p.px, py: p.py, camX: v.cam.x, camY: v.cam.y,
+          pinch: {
+            dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+            midX: (a.x + b.x) / 2, midY: (a.y + b.y) / 2,
+            zoom: v.cam.zoom, camX: v.cam.x, camY: v.cam.y,
+          },
+        };
+      } else {
+        const cr = canvas.getBoundingClientRect();
+        const k = canvas.width / (cr.width || 1);   // CSS 像素 → 画布像素
+        const c = cellFromEvent(e);
+        v.pendingTap = {
+          id: e.pointerId, sx: e.clientX, sy: e.clientY, k: k,
+          camX: v.cam.x, camY: v.cam.y, moved: false,
+          cell: (c && w.inBounds(c.x, c.y)) ? { x: c.x, y: c.y } : null,
+        };
+      }
+      return;
+    }
+
+    v.pendingTap = null;
     v.activePointer = e.pointerId;
     v.activeButton = e.button;
     const c = cellFromEvent(e);
@@ -586,29 +693,27 @@
       if (!v.panDrag) return;
       const p = canvasPosFromEvent(e);
       if (!p) return;
-      if (e.pointerType === 'touch') v.touches.set(e.pointerId, { x: p.px, y: p.py });
-      const cam = v.cam;
-      const pd = v.panDrag;
-      if (v.touches.size >= 2) {
-        // 双指捏合:按两指距离缩放,并按中点移动跟随平移
-        const pts = Array.from(v.touches.values());
-        const a = pts[0], b = pts[1];
-        const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
-        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-        if (!pd.pinch) {
-          pd.pinch = { dist: dist, midX: mx, midY: my, zoom: cam.zoom, camX: cam.x, camY: cam.y };
-          return;
+      handleViewGesture(e, p, false);
+      return;
+    }
+
+    // 选择模式触屏手势:单指滑动平移 / 双指捏合缩放 / 轻点选中(在 onPointerUp 中判定)
+    if (v.pendingTap || v.panDrag) {
+      const p = canvasPosFromEvent(e);
+      if (v.panDrag) {
+        if (p) handleViewGesture(e, p, true);
+        return;
+      }
+      if (v.pendingTap && e.pointerId === v.pendingTap.id && p) {
+        const t = v.pendingTap;
+        const dxs = e.clientX - t.sx;
+        const dys = e.clientY - t.sy;
+        if (!t.moved && Math.hypot(dxs, dys) > 10) t.moved = true;   // 超过 10px 视为滑动而非轻点
+        if (t.moved) {
+          v.cam.x = t.camX + dxs * t.k;
+          v.cam.y = t.camY + dys * t.k;
+          clampCamera();
         }
-        const p0 = pd.pinch;
-        const nz = Math.max(1, Math.min(3, p0.zoom * dist / p0.dist));
-        cam.zoom = nz;
-        cam.x = p0.midX - (p0.midX - p0.camX) * (nz / p0.zoom) + (mx - p0.midX);
-        cam.y = p0.midY - (p0.midY - p0.camY) * (nz / p0.zoom) + (my - p0.midY);
-        clampCamera();
-      } else if (e.pointerId === pd.pointerId) {
-        cam.x = pd.camX + (p.px - pd.px);
-        cam.y = pd.camY + (p.py - pd.py);
-        clampCamera();
       }
       return;
     }
@@ -653,6 +758,23 @@
   function onPointerUp(e) {
     const v = state.view;
     if (e && e.pointerType === 'touch') v.touches.delete(e.pointerId);
+    // 选择模式触屏轻点:未发生滑动则选中该格建筑 / 核心
+    if (v.pendingTap && (!e || e.pointerId === v.pendingTap.id)) {
+      const t = v.pendingTap;
+      v.pendingTap = null;
+      if (t && !t.moved && e && state.started && !state.sim.gameOver && state.world) {
+        const w = state.world;
+        if (t.cell) {
+          const b = w.getBuilding(t.cell.x, t.cell.y);
+          v.selected = b || null;
+          v.selectedCore = !b && w.isCore(t.cell.x, t.cell.y);
+        } else {
+          v.selected = null;
+          v.selectedCore = false;
+        }
+        refreshInfoPanel();
+      }
+    }
     if (!e || e.pointerId === v.activePointer) {
       v.drag = null;
       v.rightDrag = false;
@@ -661,7 +783,7 @@
     }
     if (!e || !v.panDrag || e.pointerId === v.panDrag.pointerId || v.panDrag.pinch) {
       v.panDrag = null;
-      v.touches.clear();
+      if (!v.pendingTap) v.touches.clear();
     }
   }
 
@@ -728,7 +850,7 @@
   }
 
   function startGame() {
-    audio.ensure();          // 用户点击「开始铸造」,在用户手势中初始化 AudioContext
+    // AudioContext 由全局 pointerdown / keydown 监听在用户手势中初始化(见 bindEvents)
     state.started = true;
     hideOverlay();
     updateHud();
@@ -874,6 +996,15 @@
     const v = state.view;
     if (tbPan) tbPan.classList.toggle('active', !!v.panMode);
     if (tbDemolish) tbDemolish.classList.toggle('active', v.tool === 'demolish');
+    updateFitBtn();
+  }
+
+  // 手机:底部面板展开 / 收起
+  let sheetSwipedAt = -1e9;
+  function setSheetCollapsed(collapsed) {
+    if (!sheetEl) return;
+    sheetEl.classList.toggle('collapsed', collapsed);
+    if (sheetToggle) sheetToggle.setAttribute('aria-expanded', String(!collapsed));
   }
 
   // ---------- 侧边栏:配方速查(静态) ----------
@@ -1097,12 +1228,27 @@
     if (tbCancel) tbCancel.addEventListener('click', clearTools);
     if (tbZoomIn) tbZoomIn.addEventListener('click', () => setZoom(state.view.cam.zoom * 1.45));
     if (tbZoomOut) tbZoomOut.addEventListener('click', () => setZoom(state.view.cam.zoom / 1.45));
+    if (tbFit) tbFit.addEventListener('click', toggleFit);
 
-    // 手机:底部「建造 / 信息」可折叠面板
+    // 手机:底部「建造 / 信息」可折叠面板(点击切换;面板上滑展开、下滑收起)
     if (sheetToggle && sheetEl) {
+      let sw = null;
+      sheetToggle.addEventListener('pointerdown', (e) => {
+        sw = { id: e.pointerId, y: e.clientY };
+      });
+      sheetToggle.addEventListener('pointerup', (e) => {
+        if (!sw || e.pointerId !== sw.id) return;
+        const dy = e.clientY - sw.y;
+        sw = null;
+        if (Math.abs(dy) > 26) {
+          sheetSwipedAt = performance.now();
+          setSheetCollapsed(dy > 0);
+        }
+      });
+      sheetToggle.addEventListener('pointercancel', () => { sw = null; });
       sheetToggle.addEventListener('click', () => {
-        const collapsed = sheetEl.classList.toggle('collapsed');
-        sheetToggle.setAttribute('aria-expanded', String(!collapsed));
+        if (performance.now() - sheetSwipedAt < 350) return;
+        setSheetCollapsed(!sheetEl.classList.contains('collapsed'));
       });
     }
 
@@ -1121,9 +1267,10 @@
         const fr = touchFloat.getBoundingClientRect();
         const sr = stageEl.getBoundingClientRect();
         drag = { id: e.pointerId, dx: e.clientX - fr.left, dy: e.clientY - fr.top, sr: sr };
-        // 切换为像素定位,消除默认的居中偏移
+        // 切换为像素定位,消除默认的右下角定位
         touchFloat.style.transform = 'none';
         touchFloat.style.right = 'auto';
+        touchFloat.style.bottom = 'auto';
         touchFloat.style.left = (fr.left - sr.left) + 'px';
         touchFloat.style.top = (fr.top - sr.top) + 'px';
         try { tfHandle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
