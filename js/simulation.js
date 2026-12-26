@@ -1,5 +1,5 @@
 // js/simulation.js
-// 生产与波次模拟:采料、传送带、加工设备、铸造台、天使与敌人的战斗
+// 生产与波次模拟:采料、传送带、加工设备、铸造台(含神学纯度与残次天使)、天使与敌人的战斗
 (function (G) {
   'use strict';
   const CFG = G.CONFIG;
@@ -26,14 +26,17 @@
       this.prepTimer = CFG.WAVE.firstPrep;
       this.waveClock = 0;
       this.spawnQueue = [];
+      this.purity = CFG.PURITY.enabled ? CFG.PURITY.start : 100;   // 神学纯度 0~100
       this.angels = [];
       this.enemies = [];
       this.beams = [];                     // 光束 / 弹道特效
+      this.rings = [];                     // 扩散圆环特效(溅射 / 爆炸)
       this.particles = [];                 // 粒子
       this.floatTexts = [];                // 漂浮文字
       this.nextUnitId = 1;
       this.kills = 0;
       this.wavesCleared = 0;
+      this.defectCount = 0;                // 累计铸出的残次天使数量
       this.msg = null;                     // 画布顶部横幅提示
       this.msgTimer = 0;
     }
@@ -42,6 +45,13 @@
     canAfford(cost) { return this.faith >= cost; }
     spend(cost) { this.faith -= cost; }
     addFaith(n) { this.faith += n; }
+
+    // 当前残次天使产出概率(0~defectRateMax)
+    defectChance() {
+      if (!CFG.PURITY.enabled) return 0;
+      const P = CFG.PURITY;
+      return Math.max(0, Math.min(P.defectRateMax, (1 - this.purity / 100) * P.defectRateMax));
+    }
 
     // 立即开始下一波(仅准备阶段有效)
     startWaveNow() {
@@ -78,6 +88,10 @@
         if (this.msgTimer <= 0) this.msg = null;
       }
       if (this.coreFlash > 0) this.coreFlash -= dt;
+      // 神学纯度随时间缓慢恢复
+      if (CFG.PURITY.enabled) {
+        this.purity = Math.min(100, this.purity + CFG.PURITY.regenPerSec * dt);
+      }
       this.updateWave(dt);
       this.updateBuildings(dt);
       this.updateBelts(dt);
@@ -100,11 +114,16 @@
         if (!this.spawnQueue.length) this.phase = 'combat';
       } else if (this.phase === 'combat') {
         if (!this.enemies.length) {
-          // 本波全部击退:发放击退奖励,进入准备阶段
+          // 本波全部击退:发放击退奖励并恢复少量纯度,进入准备阶段
           this.wavesCleared = this.wave;
           const bonus = 15 + this.wave * 5;
           this.faith += bonus;
-          this.notify('第 ' + this.wave + ' 波已击退!击退奖励 +' + bonus + ' 信仰');
+          let extra = '';
+          if (CFG.PURITY.enabled) {
+            this.purity = Math.min(100, this.purity + CFG.PURITY.waveClearBonus);
+            extra = ',纯度 +' + CFG.PURITY.waveClearBonus;
+          }
+          this.notify('第 ' + this.wave + ' 波已击退!奖励 +' + bonus + ' 信仰' + extra);
           this.phase = 'prep';
           this.prepTimer = CFG.WAVE.betweenPrep;
         }
@@ -113,27 +132,62 @@
 
     spawnEnemy(type, laneRow) {
       const def = CFG.ENEMIES[type];
-      if (!def) return;   // 第二阶段:未实现的敌人类型
-      const off = (Math.random() - 0.5) * 0.5;
-      this.enemies.push({
+      if (!def) return null;
+      let x, y, homeOff;
+      if (def.flying) {
+        // 飞行单位:在右边缘随机高度进入
+        y = 2.4 + Math.random() * 13.2;
+        x = 31.7;
+        homeOff = clamp(y - CORE_EDGE_Y, -1.6, 1.6);
+      } else {
+        y = laneRow + 0.5;
+        x = 31.65;
+        homeOff = (Math.random() - 0.5) * 0.5;
+      }
+      const e = {
         id: this.nextUnitId++, type: type, def: def,
-        x: 31.65, y: laneRow + 0.5, laneY: laneRow + 0.5, homeOff: off,
+        x: x, y: y, laneY: y, homeOff: homeOff,
         hp: def.maxHp, maxHp: def.maxHp,
         cd: 0.5, flash: 0, face: Math.PI, atCore: false, dead: false,
-      });
+        buffed: false, buffSpeed: 1, buffRate: 1,
+      };
+      this.enemies.push(e);
+      return e;
     }
 
-    spawnAngel(type, x, y) {
+    // 生成天使:属性复制到实例上;defect=true 时为属性随机的残次品
+    spawnAngel(type, x, y, defect) {
       const def = CFG.ANGELS[type];
-      if (!def) return;   // 第二阶段:未实现的天使类型
-      this.angels.push({
+      if (!def) return null;
+      const u = {
         id: this.nextUnitId++, type: type, def: def,
         x: clamp(x, 0.6, 31.2), y: clamp(y, 1.2, 16.8),
         // 没有敌人时会飞到这个前沿位置待命
         homeX: 23.5 + Math.random() * 2.5,
         homeY: clamp(y + (Math.random() - 0.5) * 2.4, 1.8, 16.2),
-        hp: def.maxHp, maxHp: def.maxHp, cd: Math.random() * 0.3, flash: 0, face: 0,
-      });
+        maxHp: def.maxHp, hp: def.maxHp,
+        damage: def.damage, attackInterval: def.attackInterval,
+        range: def.range, speed: def.speed, radius: def.radius,
+        splash: def.splash || 0, multiShot: def.multiShot || 1,
+        cd: Math.random() * 0.3, flash: 0, face: 0,
+        defect: false, defectSeed: 0, marked: false,
+      };
+      if (defect) {
+        const r = Math.random;
+        u.defect = true;
+        u.defectSeed = r();
+        u.maxHp = Math.max(15, Math.round(def.maxHp * (0.45 + r() * 0.9)));     // 0.45 ~ 1.35 倍
+        u.damage = Math.max(3, def.damage * (0.45 + r() * 0.95));                 // 0.45 ~ 1.40 倍
+        u.speed = def.speed * (0.6 + r() * 0.9);                                  // 0.6 ~ 1.5 倍
+        u.attackInterval = def.attackInterval * (0.65 + r() * 0.9);              // 越慢攻速倍率越大
+        u.range = def.range * (0.7 + r() * 0.6);                                  // 0.7 ~ 1.3 倍
+        u.splash = def.splash ? def.splash * (0.6 + r() * 0.8) : 0;
+        u.multiShot = def.multiShot ? Math.max(1, Math.round(def.multiShot * (0.5 + r()))) : 1;
+        u.hp = u.maxHp;
+        this.defectCount++;
+      }
+      this.angels.push(u);
+      return u;
     }
 
     // ---------- 建筑生产 ----------
@@ -218,7 +272,7 @@
       b.working = b.crafting;
     }
 
-    // 产出单位(天使):落在设备箭头方向一侧
+    // 产出单位(天使):落在设备箭头方向一侧;按神学纯度判定是否残次
     emitUnit(r, b) {
       const d = CFG.DIRS[b.dir];
       const ux = clamp(b.x + 0.5 + d.x * 0.95, 0.6, 31.2);
@@ -226,8 +280,21 @@
       const id = r.output.id;
       const def = CFG.ANGELS[id];
       if (!def) return;
-      for (let i = 0; i < r.output.count; i++) this.spawnAngel(id, ux, uy);
-      this.addFloatText(ux, uy - 0.5, '+' + r.output.count + ' ' + def.name, '#fff1b8');
+      const ch = this.defectChance();
+      const defect = CFG.PURITY.enabled && Math.random() < ch;
+      if (CFG.PURITY.enabled && r.purityCost) {
+        this.purity = Math.max(0, this.purity - r.purityCost);
+      }
+      for (let i = 0; i < r.output.count; i++) {
+        this.spawnAngel(id, ux, uy, defect);
+      }
+      if (defect) {
+        this.addFloatText(ux, uy - 0.5, '残次' + def.name + ' 降生…', '#ff9a7a');
+        this.burst(ux, uy, '#8b5a9a', 16, 0.9);
+      } else {
+        this.addFloatText(ux, uy - 0.5, '+' + r.output.count + ' ' + def.name, '#fff1b8');
+        this.burst(ux, uy, '#fff1b8', 8, 0.6);
+      }
     }
 
     // 设备 / 采料机向相邻格输出物品
@@ -262,7 +329,7 @@
       return true;
     }
 
-    // ---------- 传送带 ----------
+    // ---------- 传送带(速度由等级决定) ----------
     updateBelts(dt) {
       this.world.buildings.forEach((b) => {
         if (b.type !== 'belt') return;
@@ -311,7 +378,7 @@
       let bestDist = Infinity;
       for (const e of this.enemies) {
         if (e.hp <= 0 || e.dead) continue;
-        const dist = Math.hypot(e.x - a.x, e.y - a.y) - e.def.radius - a.def.radius;
+        const dist = Math.hypot(e.x - a.x, e.y - a.y) - e.def.radius - a.radius;
         if (dist < bestDist) { bestDist = dist; best = e; }
       }
       if (best && bestDist > maxDist) return null;
@@ -319,6 +386,19 @@
     }
 
     updateAngels(dt) {
+      // 先判定哪些天使被探照灯锁定
+      for (const a of this.angels) {
+        a.marked = false;
+        if (a.hp <= 0) continue;
+        for (const e of this.enemies) {
+          if (e.type === 'searchlight' && e.hp > 0 && !e.dead &&
+              Math.hypot(e.x - a.x, e.y - a.y) <= e.def.markRadius) {
+            a.marked = true;
+            break;
+          }
+        }
+      }
+
       for (const a of this.angels) {
         if (a.hp <= 0) continue;
         a.cd -= dt;
@@ -327,18 +407,17 @@
         if (target && !target.dead) {
           const dx = target.x - a.x;
           const dy = target.y - a.y;
-          const gap = Math.hypot(dx, dy) - target.def.radius - a.def.radius;
+          const gap = Math.hypot(dx, dy) - target.def.radius - a.radius;
           a.face = Math.atan2(dy, dx);
-          if (gap <= a.def.range) {
+          if (gap <= a.range) {
             // 进入射程:停下攻击
             if (a.cd <= 0) {
-              a.cd = a.def.attackInterval;
-              this.addBeam(a.x, a.y - 0.15, target.x, target.y - 0.1, '#ffe27a', 0.12, 2.5);
-              this.hitEnemy(target, a.def.damage);
+              a.cd = a.attackInterval;
+              this.angelAttack(a, target);
             }
           } else {
             // 向敌人飞去
-            this.moveUnit(a, target.x, target.y, a.def.speed * dt);
+            this.moveUnit(a, target.x, target.y, a.speed * dt);
           }
         } else {
           // 没有敌人:向右推进到前沿待命
@@ -346,17 +425,64 @@
           const dx = a.homeX - a.x;
           const dy = a.homeY - a.y;
           const dist = Math.hypot(dx, dy);
-          if (dist > 0.06) this.moveUnit(a, a.homeX, a.homeY, Math.min(a.def.speed * dt, dist));
+          if (dist > 0.06) this.moveUnit(a, a.homeX, a.homeY, Math.min(a.speed * dt, dist));
         }
       }
       // 清理阵亡天使
       for (let i = this.angels.length - 1; i >= 0; i--) {
         if (this.angels[i].hp <= 0) {
           const a = this.angels[i];
-          this.burst(a.x, a.y, '#fff4d6', 18);
-          this.addFloatText(a.x, a.y - 0.4, a.def.name + ' 阵亡', '#ffb3b3');
+          this.burst(a.x, a.y, a.defect ? '#a070c8' : '#fff4d6', 18);
+          this.addFloatText(a.x, a.y - 0.4, (a.defect ? '残次' : '') + a.def.name + ' 阵亡', '#ffb3b3');
           this.angels.splice(i, 1);
         }
+      }
+    }
+
+    // 天使出手:普通单体、溅射(T3/T5)、多重射击(T4)
+    angelAttack(a, target) {
+      const def = a.def;
+      const color = def.beamColor || '#ffe27a';
+      const width = 2.5 + (def.tier || 1) * 0.5;
+      const targets = [];
+      if (a.multiShot > 1) {
+        // 选取射程内最近的多个敌人
+        const cands = [];
+        for (const e of this.enemies) {
+          if (e.hp <= 0 || e.dead) continue;
+          const gap = Math.hypot(e.x - a.x, e.y - a.y) - e.def.radius - a.radius;
+          if (gap <= a.range + 0.25) cands.push({ e: e, gap: gap });
+        }
+        cands.sort((p, q) => p.gap - q.gap);
+        for (let i = 0; i < Math.min(a.multiShot, cands.length); i++) targets.push(cands[i].e);
+        if (!targets.length) targets.push(target);
+      } else {
+        targets.push(target);
+      }
+      for (const t of targets) {
+        this.addBeam(a.x, a.y - 0.15, t.x, t.y - 0.1, color, 0.12 + (def.tier || 1) * 0.02, width);
+        if (a.splash > 0) this.dealSplash(t.x, t.y, a.splash, a.damage, color);
+        else this.hitEnemy(t, a.damage);
+      }
+    }
+
+    // 对敌人造成范围伤害(以 (x, y) 为中心、radius 为半径)
+    dealSplash(x, y, radius, dmg, color) {
+      this.addRing(x, y, radius, color, 0.3);
+      this.burst(x, y, color, 10, 0.8);
+      for (const e of this.enemies) {
+        if (e.hp <= 0 || e.dead) continue;
+        if (Math.hypot(e.x - x, e.y - y) <= radius + e.def.radius) this.hitEnemy(e, dmg);
+      }
+    }
+
+    // 对天使造成范围伤害(轰炸机)
+    enemySplash(x, y, radius, dmg, color) {
+      this.addRing(x, y, radius, color, 0.35);
+      this.burst(x, y, color, 18, 1.1);
+      for (const a of this.angels) {
+        if (a.hp <= 0) continue;
+        if (Math.hypot(a.x - x, a.y - y) <= radius + a.radius) this.hitAngel(a, dmg);
       }
     }
 
@@ -380,15 +506,18 @@
         const reward = e.def.reward;
         this.faith += reward;
         this.addFloatText(e.x, e.y - 0.45, '+' + reward + ' 信仰', '#ffd257');
-        this.burst(e.x, e.y, e.type === 'tank' ? '#ff9a3c' : '#aab37a', e.type === 'tank' ? 22 : 12);
+        const col = e.type === 'tank' ? '#ff9a3c' : e.def.flying ? '#c8d2e0' : '#aab37a';
+        this.burst(e.x, e.y, col, e.type === 'tank' || e.type === 'bomber' ? 22 : 12);
       }
     }
 
     hitAngel(a, dmg) {
       if (a.hp <= 0) return;
+      // 被探照灯锁定:受到的伤害提高
+      if (a.marked) dmg *= CFG.ENEMIES.searchlight.markMult;
       a.hp -= dmg;
       a.flash = 0.12;
-      this.burst(a.x, a.y, '#ffd9a0', 4, 0.5);
+      this.burst(a.x, a.y, a.marked ? '#ff9a7a' : '#ffd9a0', 4, 0.5);
     }
 
     // ---------- 敌人 ----------
@@ -397,15 +526,31 @@
         if (e.hp <= 0 || e.dead) continue;
         e.cd -= dt;
         if (e.flash > 0) e.flash -= dt;
-        // 2.6 格内最近的侍天使
+
+        // 雷达站增益:周围 auraRadius 格内有存活的雷达站
+        e.buffed = false;
+        e.buffSpeed = 1;
+        e.buffRate = 1;
+        for (const r of this.enemies) {
+          if (r === e || r.type !== 'radar' || r.hp <= 0 || r.dead) continue;
+          if (Math.hypot(r.x - e.x, r.y - e.y) <= r.def.auraRadius) {
+            e.buffed = true;
+            e.buffSpeed = r.def.auraSpeed;
+            e.buffRate = r.def.auraRate;
+            break;
+          }
+        }
+
+        // 侦测范围内最近的侍天使
         let target = null;
         let best = Infinity;
         for (const a of this.angels) {
           if (a.hp <= 0) continue;
-          const dist = Math.hypot(a.x - e.x, a.y - e.y) - e.def.radius - a.def.radius;
+          const dist = Math.hypot(a.x - e.x, a.y - e.y) - e.def.radius - a.radius;
           if (dist < best) { best = dist; target = a; }
         }
-        if (target && best > 2.6) target = null;
+        const detect = e.def.detect || 2.6;
+        if (target && best > detect) target = null;
         if (target) {
           const dx = target.x - e.x;
           const dy = target.y - e.y;
@@ -413,12 +558,21 @@
           if (best <= e.def.range) {
             // 进入射程:停下攻击天使
             if (e.cd <= 0) {
-              e.cd = e.def.attackInterval;
-              const isTank = e.type === 'tank';
-              this.addBeam(e.x, e.y - 0.1, target.x, target.y - 0.1,
-                isTank ? '#ff9a3c' : '#ffe9a8', isTank ? 0.2 : 0.1, isTank ? 5 : 2);
-              if (isTank) this.burst(target.x, target.y, '#ff9a3c', 6, 0.7);
-              this.hitAngel(target, e.def.damage);
+              e.cd = e.def.attackInterval * (e.buffed ? e.buffRate : 1);
+              const color = e.def.beamColor || '#ffe9a8';
+              const heavy = e.type === 'tank' || e.type === 'bomber';
+              this.addBeam(e.x, e.y - 0.1, target.x, target.y - 0.1, color, heavy ? 0.24 : 0.12, heavy ? 5 : 2.2);
+              if (e.type === 'aaGun') {
+                // 防空炮:小范围高射炮火
+                this.burst(target.x, target.y, '#ffd27a', 5, 0.5);
+                this.addRing(target.x, target.y, 0.5, '#ffd27a', 0.22);
+                this.hitAngel(target, e.def.damage);
+              } else if (e.def.splash) {
+                // 轰炸机:范围轰炸
+                this.enemySplash(target.x, target.y, e.def.splash, e.def.damage, color);
+              } else {
+                this.hitAngel(target, e.def.damage);
+              }
             }
           } else {
             this.enemyMarch(e, dt);
@@ -436,7 +590,7 @@
     // 敌人沿通道向左推进,接近核心后围攻核心
     enemyMarch(e, dt) {
       e.atCore = false;
-      const speed = e.def.speed * dt;
+      const speed = e.def.speed * (e.buffed ? e.buffSpeed : 1) * dt;
       const edgeY = CORE_EDGE_Y + e.homeOff;
       const distCore = Math.hypot(e.x - CORE_EDGE_X, e.y - edgeY);
       const attackRange = 1.05 + (e.type === 'tank' ? 0.3 : 0);
@@ -445,9 +599,15 @@
         e.atCore = true;
         e.face = Math.atan2(edgeY - e.y, CORE_EDGE_X - e.x);
         if (e.cd <= 0) {
-          e.cd = e.def.attackInterval;
-          this.addBeam(e.x, e.y - 0.1, CORE_EDGE_X, edgeY, '#ff6b5c', 0.16, e.type === 'tank' ? 5 : 2.5);
-          this.burst(CORE_EDGE_X, edgeY, '#ffb36b', 6, 0.6);
+          e.cd = e.def.attackInterval * (e.buffed ? e.buffRate : 1);
+          const color = e.def.beamColor || '#ff6b5c';
+          this.addBeam(e.x, e.y - 0.1, CORE_EDGE_X, edgeY, color, 0.16, e.type === 'tank' || e.type === 'bomber' ? 5 : 2.5);
+          if (e.def.splash) {
+            this.burst(CORE_EDGE_X, edgeY, '#ffb36b', 18, 1.1);
+            this.addRing(CORE_EDGE_X, edgeY, e.def.splash, '#ff8a4a', 0.35);
+          } else {
+            this.burst(CORE_EDGE_X, edgeY, '#ffb36b', 6, 0.6);
+          }
           this.damageCore(e.def.coreDamage);
         }
         return;
@@ -485,6 +645,10 @@
       this.beams.push({ x1: x1, y1: y1, x2: x2, y2: y2, color: color, ttl: ttl, maxTtl: ttl, width: width || 2.5 });
     }
 
+    addRing(x, y, radius, color, ttl) {
+      this.rings.push({ x: x, y: y, radius: radius, color: color, ttl: ttl, maxTtl: ttl });
+    }
+
     burst(x, y, color, n, power) {
       const p = power || 1;
       for (let i = 0; i < n; i++) {
@@ -510,6 +674,10 @@
       for (let i = this.beams.length - 1; i >= 0; i--) {
         this.beams[i].ttl -= dt;
         if (this.beams[i].ttl <= 0) this.beams.splice(i, 1);
+      }
+      for (let i = this.rings.length - 1; i >= 0; i--) {
+        this.rings[i].ttl -= dt;
+        if (this.rings[i].ttl <= 0) this.rings.splice(i, 1);
       }
       for (let i = this.particles.length - 1; i >= 0; i--) {
         const p = this.particles[i];

@@ -14,8 +14,18 @@
     furnace:     { base: '#6e3323', inner: '#a04a2c', glow: '#ffb347', glyph: '炉' },
     wingMachine: { base: '#2e4a6e', inner: '#3f6ba0', glow: '#cfe8ff', glyph: '翼' },
     boneAltar:   { base: '#4c4756', inner: '#6c6678', glow: '#f1ead8', glyph: '骨' },
+    eyeInfuser:  { base: '#5a2f63', inner: '#8a4790', glow: '#ff8ad4', glyph: '眼' },
+    armorForge:  { base: '#6a5320', inner: '#a8853a', glow: '#ffe08a', glyph: '甲' },
+    runePress:   { base: '#1f4a55', inner: '#2f7080', glow: '#7ef0ff', glyph: '符' },
     foundry:     { base: '#3b2557', inner: '#5a3785', glow: '#ffd257', glyph: '铸' },
   };
+
+  // 三级传送带的配色
+  const BELT_STYLE = [
+    { base: '#232842', edge: 'rgba(120,132,190,0.45)', rail: 'rgba(150,162,220,0.5)', arrow: 'rgba(242,201,107,0.75)' },
+    { base: '#1b2f4f', edge: 'rgba(110,200,255,0.55)', rail: 'rgba(126,224,255,0.62)', arrow: 'rgba(126,224,255,0.88)' },
+    { base: '#3a2238', edge: 'rgba(255,170,90,0.6)', rail: 'rgba(255,179,71,0.68)', arrow: 'rgba(255,179,71,0.92)' },
+  ];
 
   // 圆角矩形路径
   function rr(ctx, x, y, w, h, r) {
@@ -253,6 +263,7 @@
       for (const e of sim.enemies) drawEnemy(ctx, e, now);
       for (const a of sim.angels) drawAngel(ctx, a, now);
       drawBeams(ctx, sim);
+      drawRings(ctx, sim);
       drawParticles(ctx, sim);
       drawFloats(ctx, sim);
       drawToast(ctx, sim);
@@ -369,19 +380,21 @@
     ctx.restore();
   }
 
-  // ============ 传送带 ============
+  // ============ 传送带(3 级速度,配色随等级变化) ============
   function drawBelt(ctx, b, t) {
     const cx = px(b.x + 0.5);
     const cy = py(b.y + 0.5);
+    const tier = b.tier || 1;
+    const st = BELT_STYLE[tier - 1] || BELT_STYLE[0];
     const ang = Math.atan2(DIRS[b.dir].y, DIRS[b.dir].x);
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(ang);
     // 底座
     rr(ctx, -T / 2 + 3, -T / 2 + 3, T - 6, T - 6, 7);
-    ctx.fillStyle = '#232842';
+    ctx.fillStyle = st.base;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(120,132,190,0.45)';
+    ctx.strokeStyle = st.edge;
     ctx.lineWidth = 1.5;
     ctx.stroke();
     // 流动箭头(用模拟时间驱动,暂停时冻结)
@@ -390,7 +403,7 @@
     ctx.clip();
     const gap = 16;
     const offset = (t * b.speed * T) % gap;
-    ctx.strokeStyle = 'rgba(242,201,107,0.75)';
+    ctx.strokeStyle = st.arrow;
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -404,9 +417,18 @@
     }
     ctx.restore();
     // 两侧护栏
-    ctx.fillStyle = 'rgba(150,162,220,0.5)';
+    ctx.fillStyle = st.rail;
     ctx.fillRect(-T / 2 + 3, -T / 2 + 3, T - 6, 2.5);
     ctx.fillRect(-T / 2 + 3, T / 2 - 5.5, T - 6, 2.5);
+    ctx.restore();
+    // 左上角的等级刻点(1~3 个)
+    ctx.save();
+    ctx.fillStyle = st.arrow;
+    for (let i = 0; i < tier; i++) {
+      ctx.beginPath();
+      ctx.arc(px(b.x) + 7 + i * 4.5, py(b.y) + 7, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -628,6 +650,138 @@
         ctx.fill();
         break;
       }
+      case 'seraphEye': {
+        // 炽眼:白色眼白 + 炽橙虹膜 + 竖瞳
+        ctx.shadowColor = '#ff8a4a';
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = '#fff8ea';
+        ctx.strokeStyle = ol;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 1.15, r * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        const eg = ctx.createRadialGradient(0, 0, 1, 0, 0, r * 0.55);
+        eg.addColorStop(0, '#ffd27a');
+        eg.addColorStop(0.6, '#ff8a4a');
+        eg.addColorStop(1, '#a02a10');
+        ctx.fillStyle = eg;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#2a0d08';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 0.16, r * 0.42, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.beginPath();
+        ctx.arc(-r * 0.18, -r * 0.2, r * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case 'holyArmor': {
+        // 圣甲:金色盾形胸甲 + 十字纹
+        ctx.fillStyle = item.color;
+        ctx.strokeStyle = ol;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 1.05);
+        ctx.lineTo(r * 0.9, -r * 0.7);
+        ctx.quadraticCurveTo(r * 0.9, r * 0.55, 0, r * 1.05);
+        ctx.quadraticCurveTo(-r * 0.9, r * 0.55, -r * 0.9, -r * 0.7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#8a5a12';
+        ctx.fillRect(-r * 0.14, -r * 0.55, r * 0.28, r * 1.1);
+        ctx.fillRect(-r * 0.48, -r * 0.2, r * 0.96, r * 0.28);
+        break;
+      }
+      case 'rune': {
+        // 圣印:发光的菱形符文板
+        ctx.shadowColor = '#7ef0ff';
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = '#12303a';
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 1.1);
+        ctx.lineTo(r * 0.9, 0);
+        ctx.lineTo(0, r * 1.1);
+        ctx.lineTo(-r * 0.9, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#b8fbff';
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.25, -r * 0.4);
+        ctx.lineTo(r * 0.22, 0);
+        ctx.lineTo(-r * 0.22, r * 0.4);
+        ctx.moveTo(r * 0.22, 0);
+        ctx.lineTo(r * 0.45, -r * 0.3);
+        ctx.stroke();
+        break;
+      }
+      case 'greaterWings': {
+        // 炽翼:金边羽翼 + 圣火核
+        ctx.shadowColor = '#ffb347';
+        ctx.shadowBlur = 6;
+        ctx.fillStyle = item.color;
+        ctx.strokeStyle = 'rgba(200,120,40,0.95)';
+        ctx.lineWidth = 1.5;
+        for (const s of [-1, 1]) {
+          ctx.save();
+          ctx.scale(s, 1);
+          ctx.beginPath();
+          ctx.moveTo(r * 0.08, r * 0.55);
+          ctx.quadraticCurveTo(r * 1.35, -r * 1.0, r * 1.28, r * 0.12);
+          ctx.quadraticCurveTo(r * 1.0, r * 0.3, r * 1.05, r * 0.62);
+          ctx.quadraticCurveTo(r * 0.55, r * 0.62, r * 0.08, r * 0.78);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#ff9a4a';
+        ctx.beginPath();
+        ctx.arc(0, r * 0.45, r * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffe27a';
+        ctx.beginPath();
+        ctx.arc(0, r * 0.45, r * 0.14, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case 'radiance': {
+        // 圣辉:十二芒圣辉星
+        ctx.shadowColor = '#fff2b0';
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = item.color;
+        ctx.strokeStyle = 'rgba(200,150,40,0.9)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        for (let i = 0; i < 16; i++) {
+          const ang = i * Math.PI / 8 - Math.PI / 2;
+          const rad = i % 2 === 0 ? r * 1.25 : r * 0.62;
+          const qx = Math.cos(ang) * rad;
+          const qy = Math.sin(ang) * rad;
+          if (i === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
       default: {
         ctx.fillStyle = item.color;
         ctx.beginPath();
@@ -796,6 +950,37 @@
       ctx.arc(-11, -16, 2.2, 0, Math.PI * 2);
       ctx.arc(11, -16, 2.2, 0, Math.PI * 2);
       ctx.fill();
+    } else if (b.type === 'eyeInfuser') {
+      // 多眼灌注机:眼形轮廓
+      ctx.strokeStyle = 'rgba(255,138,212,0.9)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 3, 17, 11, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,138,212,0.85)';
+      ctx.beginPath();
+      ctx.arc(0, 3, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (b.type === 'armorForge') {
+      // 装甲锻造台:盾形金边
+      ctx.strokeStyle = 'rgba(255,224,138,0.9)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -17);
+      ctx.lineTo(15, -11);
+      ctx.quadraticCurveTo(15, 10, 0, 18);
+      ctx.quadraticCurveTo(-15, 10, -15, -11);
+      ctx.closePath();
+      ctx.stroke();
+    } else if (b.type === 'runePress') {
+      // 符文压印机:旋转的符文方印
+      ctx.save();
+      ctx.rotate(t * 0.7);
+      ctx.strokeStyle = 'rgba(126,240,255,0.9)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(-14, -14, 28, 28);
+      ctx.restore();
     } else if (b.type === 'foundry') {
       // 旋转圣环
       ctx.save();
@@ -916,34 +1101,46 @@
     ctx.restore();
   }
 
-  // ============ 天使 ============
-  function drawAngel(ctx, a, now) {
-    const x = px(a.x);
-    const y = py(a.y);
-    const def = a.def;
-    ctx.save();
-    ctx.translate(x, y);
-    // 阴影
-    ctx.fillStyle = 'rgba(10,10,30,0.28)';
-    ctx.beginPath();
-    ctx.ellipse(0, 16, 12, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // 圣光
-    const glow = ctx.createRadialGradient(0, -4, 2, 0, -4, 27);
-    glow.addColorStop(0, 'rgba(255,236,170,0.44)');
-    glow.addColorStop(1, 'rgba(255,236,170,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(0, -4, 27, 0, Math.PI * 2);
-    ctx.fill();
-    // 羽翼(轻微扇动)
-    const flap = Math.sin(now * 7 + a.id * 1.7) * 0.22;
+  // ============ 天使(T1 ~ T5 各有造型;残次品外观异常) ============
+  const ANGEL_SCALE = [1.0, 1.12, 1.32, 1.5, 1.8];
+  const ANGEL_GLOW = ['255,236,170', '160,220,255', '255,170,90', '200,140,255', '255,246,200'];
+
+  // 通用:一对/多对羽翼(带扇动)
+  function drawAngelWings(ctx, flap, pairs, fill, stroke, size) {
+    size = size || 1;
+    for (let p = 0; p < pairs; p++) {
+      const ang = 0.55 + p * 0.4 + flap * (1 - p * 0.15);
+      const len = (p === 0 ? 13 : 15 + p * 2) * size;
+      for (const s of [-1, 1]) {
+        ctx.save();
+        ctx.translate(s * 4, -2 + p * 2);
+        ctx.rotate(s * ang);
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(s * 4, -len - 3, s * len, -len);
+        ctx.quadraticCurveTo(s * (len * 0.7), -len * 0.4, s * (len * 0.82), 2);
+        ctx.quadraticCurveTo(s * (len * 0.4), 4, 0, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  // 旧版单对翅膀造型(T1 / T2 使用)
+  function drawSimpleWings(ctx, flap, fill, stroke, defect) {
     for (const s of [-1, 1]) {
       ctx.save();
       ctx.translate(s * 4, -2);
-      ctx.rotate(s * (0.55 + flap));
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = 'rgba(120,150,200,0.9)';
+      // 残次:一侧翅膀诡异地耷拉
+      const bad = (defect && s === -1) ? 0.55 : 0;
+      ctx.rotate(s * (0.55 + flap + bad));
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = stroke;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(0, 0);
@@ -955,9 +1152,12 @@
       ctx.stroke();
       ctx.restore();
     }
-    // 长袍
-    ctx.fillStyle = '#fff7e6';
-    ctx.strokeStyle = 'rgba(150,120,60,0.85)';
+  }
+
+  // 通用:长袍(残次品带裂纹)
+  function drawRobe(ctx, fill, stroke, sash, defect) {
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = stroke;
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(-6, -4);
@@ -967,163 +1167,795 @@
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // 金色腰带
-    ctx.strokeStyle = '#e9b949';
+    ctx.strokeStyle = sash;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(-7, 4);
     ctx.lineTo(7, 4);
     ctx.stroke();
-    // 头
-    ctx.fillStyle = '#ffe6c4';
+    if (defect) {
+      ctx.strokeStyle = 'rgba(40,20,60,0.75)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-3, -3);
+      ctx.lineTo(1, 3);
+      ctx.lineTo(-2, 8);
+      ctx.stroke();
+    }
+  }
+
+  // 通用:头部(残次品眼睛猩红)
+  function drawHead(ctx, defect) {
+    ctx.fillStyle = defect ? '#d9cfe6' : '#ffe6c4';
     ctx.strokeStyle = 'rgba(120,80,40,0.75)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.arc(0, -11, 6.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#3b2a1c';
+    ctx.fillStyle = defect ? '#d6202a' : '#3b2a1c';
     ctx.beginPath();
-    ctx.arc(-2.2, -11.4, 1.1, 0, Math.PI * 2);
-    ctx.arc(2.2, -11.4, 1.1, 0, Math.PI * 2);
+    ctx.arc(-2.2, -11.4, defect ? 1.4 : 1.1, 0, Math.PI * 2);
+    ctx.arc(2.2, -11.4, defect ? 1.4 : 1.1, 0, Math.PI * 2);
     ctx.fill();
-    // 光环
+  }
+
+  // 通用:光环(残次品为破碎错位的弧)
+  function drawHalo(ctx, y, rx, color, defect, glowColor) {
     ctx.save();
-    ctx.strokeStyle = def.accent;
+    ctx.strokeStyle = color;
     ctx.lineWidth = 2.4;
-    ctx.shadowColor = '#ffe27a';
+    ctx.shadowColor = glowColor || color;
     ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.ellipse(0, -20, 8.5, 3.2, 0, 0, Math.PI * 2);
-    ctx.stroke();
+    if (defect) {
+      ctx.rotate(0.25);
+      ctx.beginPath();
+      ctx.ellipse(0, y + 1, rx * 0.8, 2.8, 0, 0.2, 2.1);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(2, y - 1, rx * 0.5, 2.6, 0, 3.4, 5.6);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(0, y, rx, rx * 0.38, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
-    // 光矛(朝目标方向,刚出手时略微前刺)
+  }
+
+  // 通用:光矛(朝目标方向,刚出手时略微前刺)
+  function drawSpear(ctx, face, color, thrust, len) {
     ctx.save();
-    ctx.rotate(a.face);
-    const thrust = a.cd > def.attackInterval - 0.12 ? 4 : 0;
-    ctx.strokeStyle = '#ffe27a';
+    ctx.rotate(face);
+    ctx.strokeStyle = color;
     ctx.lineWidth = 2.6;
     ctx.lineCap = 'round';
-    ctx.shadowColor = '#ffe27a';
+    ctx.shadowColor = color;
     ctx.shadowBlur = 6;
     ctx.beginPath();
     ctx.moveTo(4, 0);
-    ctx.lineTo(24 + thrust, 0);
+    ctx.lineTo(len + thrust, 0);
     ctx.stroke();
     ctx.shadowBlur = 0;
     ctx.fillStyle = '#fff6d0';
     ctx.beginPath();
-    ctx.moveTo(28 + thrust, 0);
-    ctx.lineTo(21 + thrust, -3);
-    ctx.lineTo(21 + thrust, 3);
+    ctx.moveTo(len + thrust + 4, 0);
+    ctx.lineTo(len + thrust - 3, -3);
+    ctx.lineTo(len + thrust - 3, 3);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
+  }
+
+  // T1 侍天使
+  function drawAngelT1(ctx, a, now, defect, flap) {
+    const def = a.def;
+    drawSimpleWings(ctx, flap, defect ? '#d9cfe6' : '#ffffff', defect ? 'rgba(110,70,140,0.9)' : 'rgba(120,150,200,0.9)', defect);
+    drawRobe(ctx, defect ? '#e6dff0' : '#fff7e6', 'rgba(150,120,60,0.85)', defect ? '#8a5aa8' : '#e9b949', defect);
+    drawHead(ctx, defect);
+    drawHalo(ctx, -20, 8.5, defect ? '#a070c8' : def.accent, defect, '#ffe27a');
+    const thrust = a.cd > a.attackInterval - 0.12 ? 4 : 0;
+    drawSpear(ctx, a.face, defect ? '#c9a0ff' : '#ffe27a', thrust, 24);
+  }
+
+  // T2 守卫天使:蓝白铠甲 + 巨盾
+  function drawAngelT2(ctx, a, now, defect, flap) {
+    const def = a.def;
+    drawSimpleWings(ctx, flap, defect ? '#cfc6e0' : '#eaf4ff', defect ? 'rgba(110,70,140,0.9)' : 'rgba(90,140,200,0.9)', defect);
+    // 护肩
+    ctx.fillStyle = defect ? '#9a8ab0' : '#9fc4e8';
+    ctx.strokeStyle = 'rgba(50,80,120,0.85)';
+    ctx.lineWidth = 1.2;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(s * 8, -2, 4.5, 3.6, s * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    drawRobe(ctx, defect ? '#dcd4ea' : '#e3eefb', 'rgba(70,110,160,0.85)', defect ? '#8a5aa8' : '#5b9fd6', defect);
+    // 胸甲与十字纹
+    ctx.fillStyle = defect ? '#8f82a8' : '#c9dff5';
+    ctx.strokeStyle = 'rgba(50,80,120,0.85)';
+    rr(ctx, -5, -3, 10, 9, 2.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = defect ? '#5a3a70' : '#ffd257';
+    ctx.fillRect(-1, -1, 2, 6);
+    ctx.fillRect(-3, 1, 6, 2);
+    drawHead(ctx, defect);
+    // 头盔
+    ctx.fillStyle = defect ? '#8f82a8' : '#b9d5ef';
+    ctx.strokeStyle = 'rgba(50,80,120,0.85)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, -12, 6.6, Math.PI, 0);
+    ctx.lineTo(6.6, -10);
+    ctx.lineTo(-6.6, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    drawHalo(ctx, -22, 9.5, defect ? '#a070c8' : def.accent, defect, def.accent);
+    // 巨盾(朝向敌人一侧)
+    ctx.save();
+    ctx.rotate(a.face);
+    ctx.fillStyle = defect ? '#7d6f9a' : '#7fa6cc';
+    ctx.strokeStyle = '#e9c56b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(10, -9);
+    ctx.lineTo(16, -6);
+    ctx.quadraticCurveTo(17, 6, 11, 11);
+    ctx.quadraticCurveTo(6, 6, 7, -6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffd257';
+    ctx.fillRect(11, -5, 1.8, 11);
+    ctx.fillRect(8.5, -2, 7, 1.8);
+    ctx.restore();
+    const thrust = a.cd > a.attackInterval - 0.12 ? 4 : 0;
+    drawSpear(ctx, a.face, defect ? '#c9a0ff' : '#bfe6ff', thrust, 26);
+  }
+
+  // T3 独眼炽天使:两对炽翼 + 巨眼 + 炽焰光环
+  function drawAngelT3(ctx, a, now, defect, flap) {
+    const def = a.def;
+    drawAngelWings(ctx, flap, defect ? 1 : 2, defect ? '#d6cbe4' : '#fff3d8', defect ? 'rgba(110,70,140,0.9)' : 'rgba(210,130,60,0.9)', 1.05);
+    drawRobe(ctx, defect ? '#e8d9e2' : '#f7ead2', 'rgba(150,90,40,0.85)', defect ? '#8a5aa8' : '#ff9a4a', defect);
+    // 胸口火焰纹
+    ctx.fillStyle = 'rgba(255,154,74,0.85)';
+    ctx.beginPath();
+    ctx.moveTo(0, 6);
+    ctx.quadraticCurveTo(4, 10, 0, 13);
+    ctx.quadraticCurveTo(-4, 10, 0, 6);
+    ctx.fill();
+    // 头部被一只巨眼取代
+    const eyeG = ctx.createRadialGradient(0, -11, 1, 0, -11, 10);
+    eyeG.addColorStop(0, defect ? '#c98bff' : '#ffe9c4');
+    eyeG.addColorStop(0.75, defect ? '#7a3fa0' : '#ffd9a0');
+    eyeG.addColorStop(1, defect ? '#3a1a55' : '#b05a28');
+    ctx.fillStyle = eyeG;
+    ctx.strokeStyle = 'rgba(90,40,15,0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(0, -11, 8.6, 7.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = defect ? '#e0c0ff' : '#ff7a2e';
+    ctx.beginPath();
+    ctx.arc(0, -11, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2a0d08';
+    ctx.beginPath();
+    ctx.ellipse(0, -11, 1.5, 4.0, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath();
+    ctx.arc(-1.8, -13.2, 1.0, 0, Math.PI * 2);
+    ctx.fill();
+    // 炽焰光环
+    drawHalo(ctx, -22, 10.5, defect ? '#a070c8' : def.accent, defect, def.accent);
+    if (!defect) {
+      ctx.fillStyle = 'rgba(255,200,110,0.85)';
+      for (let i = -2; i <= 2; i++) {
+        const fx = i * 4.2;
+        const fh = 3.5 + Math.sin(now * 9 + i * 1.7 + a.id) * 1.5;
+        ctx.beginPath();
+        ctx.moveTo(fx - 1.6, -22);
+        ctx.quadraticCurveTo(fx, -22 - fh, fx + 1.6, -22);
+        ctx.fill();
+      }
+    }
+    const thrust = a.cd > a.attackInterval - 0.12 ? 5 : 0;
+    drawSpear(ctx, a.face, defect ? '#c9a0ff' : '#ff9a4a', thrust, 27);
+  }
+
+  // T4 多眼炽天使:三对紫翼 + 环绕的多只眼睛 + 三支光矛
+  function drawAngelT4(ctx, a, now, defect, flap) {
+    const def = a.def;
+    drawAngelWings(ctx, flap, defect ? 2 : 3, defect ? '#d2c4e2' : '#f1e6ff', defect ? 'rgba(100,60,140,0.9)' : 'rgba(140,90,200,0.9)', 1.1);
+    drawRobe(ctx, defect ? '#e4d8ea' : '#efe3fb', 'rgba(110,70,150,0.85)', defect ? '#7a5a8a' : '#c98bff', defect);
+    drawHead(ctx, defect);
+    // 头部两侧的额外眼
+    for (const s of [-1, 1]) {
+      ctx.fillStyle = defect ? '#f0e0ff' : '#fff6ea';
+      ctx.strokeStyle = 'rgba(90,50,130,0.9)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.ellipse(s * 6.5, -13.5, 2.8, 2.2, s * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = defect ? '#a02a2a' : '#c98bff';
+      ctx.beginPath();
+      ctx.arc(s * 6.5, -13.5, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    drawHalo(ctx, -22, 10, defect ? '#a070c8' : def.accent, defect, def.accent);
+    // 环绕身体的 4 只眼
+    for (let k = 0; k < 4; k++) {
+      const ang = now * 1.4 * (defect ? -0.6 : 1) + k * Math.PI / 2 + a.id;
+      const ox = Math.cos(ang) * 15;
+      const oy = Math.sin(ang) * 9 + 1;
+      ctx.fillStyle = defect ? '#e2d2f2' : '#f6ecff';
+      ctx.strokeStyle = 'rgba(110,70,160,0.9)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.ellipse(ox, oy, 3.4, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = defect ? '#c0202a' : '#8a4ae0';
+      ctx.beginPath();
+      ctx.arc(ox, oy, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1a0a25';
+      ctx.beginPath();
+      ctx.arc(ox, oy, 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 三支齐射的紫光矛
+    const thrust = a.cd > a.attackInterval - 0.12 ? 4 : 0;
+    drawSpear(ctx, a.face - 0.28, defect ? '#c9a0ff' : '#c98bff', thrust, 24);
+    drawSpear(ctx, a.face, defect ? '#c9a0ff' : '#d9a8ff', thrust, 27);
+    drawSpear(ctx, a.face + 0.28, defect ? '#c9a0ff' : '#c98bff', thrust, 24);
+  }
+
+  // T5 梅塔特隆型:梅卡巴星体 + 王冠 + 三对金白巨翼 + 烈焰圣剑
+  function drawAngelT5(ctx, a, now, defect, flap) {
+    const def = a.def;
+    // 梅卡巴星体:两个交叠旋转的正方形
+    ctx.save();
+    ctx.translate(0, 1);
+    ctx.rotate(now * 0.4);
+    ctx.strokeStyle = defect ? 'rgba(170,120,220,0.7)' : 'rgba(255,226,122,0.85)';
+    ctx.lineWidth = 1.8;
+    ctx.shadowColor = '#ffe27a';
+    ctx.shadowBlur = 10;
+    const R = 21 * 0.7;
+    for (let k = 0; k < 2; k++) {
+      ctx.rotate(Math.PI / 4);
+      ctx.strokeRect(-R, -R, R * 2, R * 2);
+    }
+    ctx.restore();
+    // 三对金白巨翼
+    drawAngelWings(ctx, flap, defect ? 2 : 3, defect ? '#ddd0e8' : '#fffbe8', defect ? 'rgba(110,70,140,0.9)' : 'rgba(210,160,60,0.9)', 1.2);
+    drawRobe(ctx, defect ? '#e6dcee' : '#fffbe8', 'rgba(170,130,50,0.9)', defect ? '#7a5a8a' : '#ffd257', defect);
+    drawHead(ctx, defect);
+    // 王冠
+    ctx.fillStyle = defect ? '#9a8ab0' : '#ffd257';
+    ctx.strokeStyle = 'rgba(120,80,20,0.9)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-5.5, -15);
+    ctx.lineTo(-5.5, -20);
+    ctx.lineTo(-2.5, -17);
+    ctx.lineTo(0, -21);
+    ctx.lineTo(2.5, -17);
+    ctx.lineTo(5.5, -20);
+    ctx.lineTo(5.5, -15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 双层光环
+    drawHalo(ctx, -24, 11, defect ? '#a070c8' : def.accent, defect, def.accent);
+    drawHalo(ctx, -28, 7.5, defect ? '#a070c8' : '#ffe27a', defect, '#ffe27a');
+    // 星体四角的小眼睛
+    for (let k = 0; k < 4; k++) {
+      const ang = now * 0.8 + k * Math.PI / 2;
+      const ox = Math.cos(ang) * 13;
+      const oy = Math.sin(ang) * 13 - 2;
+      ctx.fillStyle = defect ? '#e2d2f2' : '#fff6ea';
+      ctx.strokeStyle = 'rgba(150,110,40,0.9)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(ox, oy, 2.8, 2.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = defect ? '#c0202a' : '#ffb347';
+      ctx.beginPath();
+      ctx.arc(ox, oy, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const thrust = a.cd > a.attackInterval - 0.12 ? 6 : 0;
+    drawSpear(ctx, a.face, defect ? '#c9a0ff' : '#fff2b0', thrust, 32);
+  }
+
+  // 探照灯锁定标记(红色旋转准星)
+  function drawMarkReticle(ctx, r, now) {
+    ctx.save();
+    ctx.rotate(now * 1.5);
+    ctx.strokeStyle = 'rgba(255,90,90,0.9)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.beginPath();
+      ctx.arc(0, 0, r, -0.32, 0.32);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawAngel(ctx, a, now) {
+    const x = px(a.x);
+    const y = py(a.y);
+    const def = a.def;
+    const tier = def.tier || 1;
+    const scale = ANGEL_SCALE[tier - 1] || 1;
+    const defect = a.defect;
+    // 残次品:身体不断轻微抽搐抖动
+    const jx = defect ? Math.sin(now * 17 + a.defectSeed * 40) * 1.8 : 0;
+    const jy = defect ? Math.cos(now * 13 + a.defectSeed * 23) * 1.3 : 0;
+    ctx.save();
+    ctx.translate(x + jx, y + jy);
+    // 阴影
+    ctx.fillStyle = 'rgba(10,10,30,0.28)';
+    ctx.beginPath();
+    ctx.ellipse(0, 16 * scale, 12 * scale, 4 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 圣光光晕(残次品为诡异的紫色)
+    const rgb = defect ? '160,110,200' : ANGEL_GLOW[tier - 1];
+    const gr = (22 + tier * 5) * scale;
+    const glow = ctx.createRadialGradient(0, -4, 2, 0, -4, gr);
+    glow.addColorStop(0, 'rgba(' + rgb + ',0.48)');
+    glow.addColorStop(1, 'rgba(' + rgb + ',0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, -4, gr, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.scale(scale, scale);
+    const flap = Math.sin(now * 7 + a.id * 1.7) * 0.22;
+    if (tier === 1) drawAngelT1(ctx, a, now, defect, flap);
+    else if (tier === 2) drawAngelT2(ctx, a, now, defect, flap);
+    else if (tier === 3) drawAngelT3(ctx, a, now, defect, flap);
+    else if (tier === 4) drawAngelT4(ctx, a, now, defect, flap);
+    else drawAngelT5(ctx, a, now, defect, flap);
     // 受击闪白
     if (a.flash > 0) {
       ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.7, a.flash / 0.12 * 0.7).toFixed(3) + ')';
       ctx.beginPath();
-      ctx.arc(0, -2, 15, 0, Math.PI * 2);
+      ctx.arc(0, -2, 16, 0, Math.PI * 2);
       ctx.fill();
     }
-    // 血条
-    if (a.hp < a.maxHp) drawHpBar(ctx, 0, -30, 26, a.hp / a.maxHp, '#7ef08a');
+    ctx.restore();
+
+    // 血条(残次品为紫色)
+    if (a.hp < a.maxHp || defect) {
+      drawHpBar(ctx, 0, -30 * scale, 26 * scale, a.hp / a.maxHp, defect ? '#c98bff' : '#7ef08a');
+    }
+    // 探照灯锁定标记
+    if (a.marked) drawMarkReticle(ctx, 13 * scale + 9, now);
     ctx.restore();
   }
 
-  // ============ 敌人 ============
-  function drawEnemy(ctx, e, now) {
-    const x = px(e.x);
-    const y = py(e.y);
+  // ============ 敌人(步兵 / 坦克 / 防空炮 / 雷达站 / 探照灯 / P-51 / 轰炸机) ============
+  const ENEMY_UI = {
+    infantry: { hpW: 24, hpY: -22, flashR: 12 },
+    tank: { hpW: 44, hpY: -27, flashR: 22 },
+    aaGun: { hpW: 40, hpY: -26, flashR: 20 },
+    p51: { hpW: 36, hpY: -20, flashR: 19 },
+    radar: { hpW: 44, hpY: -31, flashR: 22 },
+    searchlight: { hpW: 28, hpY: -27, flashR: 16 },
+    bomber: { hpW: 52, hpY: -26, flashR: 26 },
+  };
+
+  function drawTank(ctx, e) {
+    ctx.fillStyle = 'rgba(10,10,30,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(0, 14, 22, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.save();
-    ctx.translate(x, y);
-    if (e.type === 'tank') {
-      // 坦克
-      ctx.fillStyle = 'rgba(10,10,30,0.3)';
+    ctx.rotate(e.face);
+    // 履带
+    ctx.fillStyle = '#23261c';
+    rr(ctx, -21, -14, 42, 8, 3);
+    ctx.fill();
+    rr(ctx, -21, 6, 42, 8, 3);
+    ctx.fill();
+    // 车体
+    const g = ctx.createLinearGradient(0, -12, 0, 12);
+    g.addColorStop(0, '#6a7a45');
+    g.addColorStop(1, '#48542c');
+    ctx.fillStyle = g;
+    ctx.strokeStyle = 'rgba(20,25,10,0.85)';
+    ctx.lineWidth = 1.5;
+    rr(ctx, -19, -10, 38, 20, 4);
+    ctx.fill();
+    ctx.stroke();
+    // 炮塔
+    ctx.fillStyle = '#5c6b3c';
+    ctx.beginPath();
+    ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // 炮管
+    ctx.fillStyle = '#2f3620';
+    ctx.fillRect(4, -2.6, 25, 5.2);
+    ctx.strokeRect(4, -2.6, 25, 5.2);
+    ctx.restore();
+  }
+
+  function drawInfantry(ctx, e) {
+    ctx.fillStyle = 'rgba(10,10,30,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(0, 12, 9, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 身体
+    ctx.fillStyle = '#4d5a32';
+    ctx.strokeStyle = 'rgba(20,25,10,0.85)';
+    ctx.lineWidth = 1.3;
+    rr(ctx, -5.5, -4, 11, 15, 3);
+    ctx.fill();
+    ctx.stroke();
+    // 头盔
+    ctx.fillStyle = '#6b7b47';
+    ctx.beginPath();
+    ctx.arc(0, -9, 6.3, Math.PI, 0);
+    ctx.lineTo(6.3, -7.5);
+    ctx.lineTo(-6.3, -7.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#d9b99a';
+    ctx.beginPath();
+    ctx.arc(0, -5.5, 3.6, 0, Math.PI);
+    ctx.fill();
+    // 步枪
+    ctx.save();
+    ctx.rotate(e.face);
+    ctx.strokeStyle = '#2a2218';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(2, -1);
+    ctx.lineTo(17, -1);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 防空炮:四轮炮座 + 双联高射炮管
+  function drawAaGun(ctx, e) {
+    ctx.fillStyle = 'rgba(10,10,30,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(0, 13, 20, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4f5a35';
+    ctx.strokeStyle = 'rgba(20,25,10,0.85)';
+    ctx.lineWidth = 1.5;
+    rr(ctx, -16, -6, 32, 16, 4);
+    ctx.fill();
+    ctx.stroke();
+    // 轮子
+    ctx.fillStyle = '#23261c';
+    ctx.beginPath();
+    ctx.arc(-11, 11, 5, 0, Math.PI * 2);
+    ctx.arc(11, 11, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#5c6b3c';
+    ctx.beginPath();
+    ctx.arc(-11, 11, 2, 0, Math.PI * 2);
+    ctx.arc(11, 11, 2, 0, Math.PI * 2);
+    ctx.fill();
+    // 炮盾与双联炮管
+    ctx.save();
+    ctx.rotate(e.face);
+    ctx.fillStyle = '#6a7a45';
+    ctx.strokeStyle = 'rgba(20,25,10,0.85)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2f3620';
+    ctx.fillRect(4, -4.2, 26, 3);
+    ctx.fillRect(4, 1.2, 26, 3);
+    ctx.fillRect(27, -5, 4, 4.6);
+    ctx.fillRect(27, 0.4, 4, 4.6);
+    ctx.restore();
+  }
+
+  // 雷达站:车体 + 旋转抛物面天线 + 增益范围圈
+  function drawRadar(ctx, e, now) {
+    // 增益范围圈
+    const R = e.def.auraRadius * T;
+    ctx.save();
+    ctx.rotate(now * 0.5);
+    ctx.strokeStyle = 'rgba(255,110,110,' + (0.16 + 0.08 * Math.sin(now * 3)).toFixed(3) + ')';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 10]);
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    // 车体
+    ctx.fillStyle = 'rgba(10,10,30,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(0, 13, 20, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#3f5244';
+    ctx.strokeStyle = 'rgba(15,25,15,0.85)';
+    ctx.lineWidth = 1.5;
+    rr(ctx, -17, -2, 34, 15, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#55695a';
+    rr(ctx, -17, -8, 12, 10, 3);
+    ctx.fill();
+    ctx.stroke();
+    // 旋转雷达碟
+    ctx.save();
+    ctx.translate(2, -8);
+    ctx.rotate(now * 2.2 + e.id);
+    ctx.fillStyle = '#cfd8d0';
+    ctx.strokeStyle = 'rgba(40,60,45,0.9)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 13, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#55695a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, 7);
+    ctx.stroke();
+    ctx.restore();
+    // 顶部红灯
+    ctx.fillStyle = Math.sin(now * 6 + e.id) > 0 ? '#ff5c5c' : '#7a2828';
+    ctx.beginPath();
+    ctx.arc(10, -17, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 探照灯:三脚架 + 扫动的光锥
+  function drawSearchlight(ctx, e, now) {
+    const R = e.def.markRadius * T;
+    const sweep = now * 1.1 + e.id * 1.3;
+    ctx.save();
+    ctx.rotate(sweep);
+    const g = ctx.createLinearGradient(0, 0, R, 0);
+    g.addColorStop(0, 'rgba(255,246,200,0.34)');
+    g.addColorStop(1, 'rgba(255,246,200,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, R, -0.2, 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    // 三脚架
+    ctx.fillStyle = 'rgba(10,10,30,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(0, 12, 12, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#3c404a';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 2);
+    ctx.lineTo(-8, 12);
+    ctx.moveTo(0, 2);
+    ctx.lineTo(8, 12);
+    ctx.moveTo(0, 2);
+    ctx.lineTo(0, 13);
+    ctx.stroke();
+    // 灯体
+    ctx.fillStyle = '#7d8494';
+    ctx.strokeStyle = 'rgba(20,22,30,0.9)';
+    ctx.lineWidth = 1.4;
+    rr(ctx, -8, -8, 16, 12, 4);
+    ctx.fill();
+    ctx.stroke();
+    // 灯面与闪烁
+    ctx.save();
+    ctx.rotate(e.face);
+    const flick = 0.75 + 0.25 * Math.sin(now * 12 + e.id);
+    ctx.fillStyle = 'rgba(255,246,200,' + flick.toFixed(3) + ')';
+    ctx.shadowColor = '#fff6c8';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.ellipse(8, -2, 4.2, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // P-51 战斗机
+  function drawP51(ctx, e, now) {
+    ctx.save();
+    ctx.rotate(e.face);
+    // 机翼
+    ctx.fillStyle = '#7f8ea3';
+    ctx.strokeStyle = 'rgba(25,32,45,0.9)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-2, -2);
+    ctx.lineTo(2, -20);
+    ctx.lineTo(8, -20);
+    ctx.lineTo(8, -2);
+    ctx.lineTo(8, 2);
+    ctx.lineTo(8, 20);
+    ctx.lineTo(2, 20);
+    ctx.lineTo(-2, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 机身
+    ctx.fillStyle = '#aab8cb';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 17, 5.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // 尾翼
+    ctx.fillStyle = '#8a9ab0';
+    ctx.beginPath();
+    ctx.moveTo(-12, -2);
+    ctx.lineTo(-17, -9);
+    ctx.lineTo(-10, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 座舱
+    ctx.fillStyle = '#6fc8e8';
+    ctx.strokeStyle = 'rgba(25,32,45,0.8)';
+    ctx.beginPath();
+    ctx.ellipse(2, 0, 5, 2.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // 螺旋桨
+    ctx.strokeStyle = 'rgba(40,45,55,0.85)';
+    ctx.lineWidth = 2.2;
+    const pr = 9 + Math.sin(now * 40 + e.id) * 2;
+    ctx.beginPath();
+    ctx.moveTo(17, -pr);
+    ctx.lineTo(17, pr);
+    ctx.stroke();
+    ctx.fillStyle = '#3a4250';
+    ctx.beginPath();
+    ctx.arc(17, 0, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 轰炸机
+  function drawBomber(ctx, e, now) {
+    ctx.save();
+    ctx.rotate(e.face);
+    // 机翼
+    ctx.fillStyle = '#4d596b';
+    ctx.strokeStyle = 'rgba(15,20,30,0.9)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-6, -3);
+    ctx.lineTo(-1, -30);
+    ctx.lineTo(9, -30);
+    ctx.lineTo(9, -3);
+    ctx.lineTo(9, 3);
+    ctx.lineTo(9, 30);
+    ctx.lineTo(-1, 30);
+    ctx.lineTo(-6, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 发动机舱
+    ctx.fillStyle = '#3d4757';
+    rr(ctx, -8, -15, 16, 6, 3);
+    ctx.fill();
+    ctx.stroke();
+    rr(ctx, -8, 9, 16, 6, 3);
+    ctx.fill();
+    ctx.stroke();
+    // 螺旋桨
+    ctx.strokeStyle = 'rgba(35,40,50,0.85)';
+    ctx.lineWidth = 2;
+    const pr = 6 + Math.sin(now * 36 + e.id) * 1.5;
+    ctx.beginPath();
+    ctx.moveTo(8, -12 - pr);
+    ctx.lineTo(8, -12 + pr);
+    ctx.moveTo(8, 12 - pr);
+    ctx.lineTo(8, 12 + pr);
+    ctx.stroke();
+    // 机身
+    ctx.fillStyle = '#5e6a7a';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 25, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // 尾翼
+    ctx.fillStyle = '#4d596b';
+    ctx.beginPath();
+    ctx.moveTo(-18, -3);
+    ctx.lineTo(-25, -13);
+    ctx.lineTo(-14, -3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-18, 3);
+    ctx.lineTo(-25, 13);
+    ctx.lineTo(-14, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 座舱与机徽
+    ctx.fillStyle = '#6fc8e8';
+    ctx.beginPath();
+    ctx.ellipse(12, 0, 6, 3.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#d64040';
+    ctx.beginPath();
+    ctx.arc(-4, 0, 3, 0, Math.PI * 2);
+    ctx.fill();
+    // 机腹炸弹
+    ctx.fillStyle = '#2e3642';
+    ctx.beginPath();
+    ctx.ellipse(4, -6, 5, 2.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(4, 6, 5, 2.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawEnemy(ctx, e, now) {
+    const flying = !!e.def.flying;
+    const gx = px(e.x);
+    const gy = py(e.y);
+    ctx.save();
+    // 飞行单位:地面投影
+    if (flying) {
+      ctx.fillStyle = 'rgba(10,10,30,0.22)';
       ctx.beginPath();
-      ctx.ellipse(0, 14, 22, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(gx, gy + 20, 20, 6, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.save();
-      ctx.rotate(e.face);
-      // 履带
-      ctx.fillStyle = '#23261c';
-      rr(ctx, -21, -14, 42, 8, 3);
-      ctx.fill();
-      rr(ctx, -21, 6, 42, 8, 3);
-      ctx.fill();
-      // 车体
-      const g = ctx.createLinearGradient(0, -12, 0, 12);
-      g.addColorStop(0, '#6a7a45');
-      g.addColorStop(1, '#48542c');
-      ctx.fillStyle = g;
-      ctx.strokeStyle = 'rgba(20,25,10,0.85)';
-      ctx.lineWidth = 1.5;
-      rr(ctx, -19, -10, 38, 20, 4);
-      ctx.fill();
-      ctx.stroke();
-      // 炮塔
-      ctx.fillStyle = '#5c6b3c';
-      ctx.beginPath();
-      ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // 炮管
-      ctx.fillStyle = '#2f3620';
-      ctx.fillRect(4, -2.6, 25, 5.2);
-      ctx.strokeRect(4, -2.6, 25, 5.2);
-      ctx.restore();
-      if (e.flash > 0) {
-        ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.75, e.flash / 0.12 * 0.75).toFixed(3) + ')';
-        ctx.beginPath();
-        ctx.arc(0, 0, 22, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      drawHpBar(ctx, 0, -27, 44, e.hp / e.maxHp, '#ff6b6b');
-    } else {
-      // 步兵
-      ctx.fillStyle = 'rgba(10,10,30,0.3)';
-      ctx.beginPath();
-      ctx.ellipse(0, 12, 9, 3.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // 身体
-      ctx.fillStyle = '#4d5a32';
-      ctx.strokeStyle = 'rgba(20,25,10,0.85)';
-      ctx.lineWidth = 1.3;
-      rr(ctx, -5.5, -4, 11, 15, 3);
-      ctx.fill();
-      ctx.stroke();
-      // 头盔
-      ctx.fillStyle = '#6b7b47';
-      ctx.beginPath();
-      ctx.arc(0, -9, 6.3, Math.PI, 0);
-      ctx.lineTo(6.3, -7.5);
-      ctx.lineTo(-6.3, -7.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#d9b99a';
-      ctx.beginPath();
-      ctx.arc(0, -5.5, 3.6, 0, Math.PI);
-      ctx.fill();
-      // 步枪
-      ctx.save();
-      ctx.rotate(e.face);
-      ctx.strokeStyle = '#2a2218';
-      ctx.lineWidth = 2.6;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(2, -1);
-      ctx.lineTo(17, -1);
-      ctx.stroke();
-      ctx.restore();
-      if (e.flash > 0) {
-        ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.75, e.flash / 0.12 * 0.75).toFixed(3) + ')';
-        ctx.beginPath();
-        ctx.arc(0, -2, 12, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      drawHpBar(ctx, 0, -22, 24, e.hp / e.maxHp, '#ff6b6b');
     }
+    ctx.translate(gx, gy - (flying ? 10 : 0));
+
+    if (e.type === 'tank') drawTank(ctx, e);
+    else if (e.type === 'infantry') drawInfantry(ctx, e);
+    else if (e.type === 'aaGun') drawAaGun(ctx, e);
+    else if (e.type === 'radar') drawRadar(ctx, e, now);
+    else if (e.type === 'searchlight') drawSearchlight(ctx, e, now);
+    else if (e.type === 'p51') drawP51(ctx, e, now);
+    else if (e.type === 'bomber') drawBomber(ctx, e, now);
+
+    const ui = ENEMY_UI[e.type] || ENEMY_UI.infantry;
+    // 受击闪白
+    if (e.flash > 0) {
+      ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.75, e.flash / 0.12 * 0.75).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(0, 0, ui.flashR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 雷达增益标记(红色虚线圈)
+    if (e.buffed && e.type !== 'radar') {
+      ctx.strokeStyle = 'rgba(255,90,90,0.6)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(0, 0, ui.flashR + 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    drawHpBar(ctx, 0, ui.hpY, ui.hpW, e.hp / e.maxHp, '#ff6b6b');
     ctx.restore();
   }
 
@@ -1141,6 +1973,22 @@
       ctx.beginPath();
       ctx.moveTo(px(b.x1), py(b.y1));
       ctx.lineTo(px(b.x2), py(b.y2));
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // 扩散圆环(溅射 / 轰炸)
+  function drawRings(ctx, sim) {
+    for (const r of sim.rings) {
+      const a = Math.max(0, r.ttl / r.maxTtl);
+      const prog = 1 - a;
+      ctx.save();
+      ctx.globalAlpha = a * 0.85;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(px(r.x), py(r.y), Math.max(4, r.radius * T * (0.35 + 0.75 * prog)), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }

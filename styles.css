@@ -82,6 +82,9 @@ body {
   transition: width 0.2s ease, background 0.2s;
 }
 .hp-bar i.low { background: linear-gradient(90deg, #ff5c5c, #ff9a3c); }
+.purity-bar i { background: linear-gradient(90deg, #7ef0ff, #c98bff); }
+.purity-bar i.low { background: linear-gradient(90deg, #ff9a3c, #ff5c5c); }
+.danger { color: var(--red) !important; }
 
 .hud-buttons { display: flex; align-items: center; gap: 6px; }
 .hud-btn {
@@ -300,6 +303,9 @@ details[open] summary { margin-bottom: 8px; }
 .g-furnace { background: linear-gradient(145deg, #a04a2c, #6e3323); }
 .g-wingMachine { background: linear-gradient(145deg, #3f6ba0, #2e4a6e); }
 .g-boneAltar { background: linear-gradient(145deg, #6c6678, #4c4756); }
+.g-eyeInfuser { background: linear-gradient(145deg, #8a4790, #5a2f63); }
+.g-armorForge { background: linear-gradient(145deg, #a8853a, #6a5320); }
+.g-runePress { background: linear-gradient(145deg, #2f7080, #1f4a55); }
 .g-foundry { background: linear-gradient(145deg, #6a3f9e, #3b2557); }
 .b-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .b-name { font-size: 14px; font-weight: 600; }

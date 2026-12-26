@@ -7,7 +7,10 @@
   const M = CFG.MARGIN;
 
   // 设备在界面上的字徽
-  const DEVICE_GLYPH = { extractor: '采', belt: '带', furnace: '炉', wingMachine: '翼', boneAltar: '骨', foundry: '铸' };
+  const DEVICE_GLYPH = {
+    extractor: '采', belt: '带', furnace: '炉', wingMachine: '翼', boneAltar: '骨',
+    eyeInfuser: '眼', armorForge: '甲', runePress: '符', foundry: '铸',
+  };
 
   // ---------- DOM 引用 ----------
   const canvas = document.getElementById('game');
@@ -17,6 +20,7 @@
   const infoPanelEl = document.getElementById('info-panel');
   const recipeListEl = document.getElementById('recipe-list');
   const hpBarEl = document.getElementById('hud-hp-bar');
+  const purityBarEl = document.getElementById('hud-purity-bar');
   const btnPause = document.getElementById('btn-pause');
   const btnNextWave = document.getElementById('btn-next-wave');
   const btnRestart = document.getElementById('btn-restart');
@@ -39,6 +43,7 @@
     view: {
       tool: null,         // 当前选中的建筑类型;null = 选择模式
       dir: 0,             // 建造朝向(0 右 / 1 下 / 2 左 / 3 上)
+      beltTier: 1,        // 当前选中的传送带等级(1~3)
       selected: null,     // 选中的建筑对象
       selectedCore: false,
       hover: null,        // 鼠标所在格 {x, y}
@@ -83,7 +88,9 @@
     let out;
     if (r.output.type === 'item') out = CFG.ITEMS[r.output.id].name + '×' + r.output.count;
     else out = CFG.ANGELS[r.output.id].name + '×' + r.output.count;
-    return ins + ' → ' + out + ' · ' + r.time + 's';
+    let tail = ' · ' + r.time + 's';
+    if (r.purityCost) tail += ' · 纯度-' + r.purityCost;
+    return ins + ' → ' + out + tail;
   }
 
   // ---------- 新游戏 / 重开 ----------
@@ -113,10 +120,18 @@
   }
 
   // ---------- 建造 / 拆除 ----------
-  function placeBuilding(type, x, y, dir, recipeId) {
+  // 建造造价(传送带按等级计价)
+  function buildCost(type, tier) {
+    if (type === 'belt') {
+      const t = Math.max(1, Math.min(CFG.BELT_LEVELS.length, tier || state.view.beltTier || 1));
+      return CFG.BELT_LEVELS[t - 1].cost;
+    }
+    return CFG.DEVICES[type].cost;
+  }
+
+  function placeBuilding(type, x, y, dir, recipeId, tier) {
     const w = state.world;
     const sim = state.sim;
-    const def = CFG.DEVICES[type];
     if (!w.inBounds(x, y) || w.isCore(x, y) || w.getBuilding(x, y)) {
       sim.notify('这里无法建造');
       return { ok: false };
@@ -125,12 +140,20 @@
       sim.notify('采料机只能放在矿点上');
       return { ok: false };
     }
-    if (!sim.canAfford(def.cost)) {
-      sim.notify('信仰配额不足(需要 ' + def.cost + ')');
+    const beltTier = type === 'belt'
+      ? Math.max(1, Math.min(CFG.BELT_LEVELS.length, tier || state.view.beltTier || 1))
+      : 0;
+    const cost = buildCost(type, beltTier);
+    if (!sim.canAfford(cost)) {
+      sim.notify('信仰配额不足(需要 ' + cost + ')');
       return { ok: false };
     }
-    sim.spend(def.cost);
+    sim.spend(cost);
     const b = w.createBuilding(type, x, y, dir, recipeId);
+    if (type === 'belt') {
+      b.tier = beltTier;
+      b.speed = CFG.BELT_LEVELS[beltTier - 1].speed;
+    }
     return { ok: true, building: b };
   }
 
@@ -161,12 +184,15 @@
     const w = state.world;
     const x = v.hover.x;
     const y = v.hover.y;
+    const existing = w.getBuilding(x, y);
     let ok = w.inBounds(x, y) && !w.isCore(x, y) && !w.getBuilding(x, y);
     if (ok && v.tool === 'extractor' && !w.getResource(x, y)) ok = false;
-    if (ok && !state.sim.canAfford(CFG.DEVICES[v.tool].cost)) ok = false;
-    // 已存在同类型多配方设备时,点击是切换配方,预览也显示为可点
-    const existing = w.getBuilding(x, y);
-    if (!ok && existing && existing.type === v.tool && existing.def.recipes && existing.def.recipes.length > 1) ok = true;
+    if (ok && !state.sim.canAfford(buildCost(v.tool))) ok = false;
+    // 已存在同类型设备时,点击可切换配方 / 升级传送带 / 从该格继续拖拽,预览也显示为可点
+    if (!ok && existing && existing.type === v.tool) {
+      if (existing.def.recipes && existing.def.recipes.length > 1) ok = true;
+      else if (existing.type === 'belt') ok = true;
+    }
     v.canPlace = ok;
     v.ghostGlyph = DEVICE_GLYPH[v.tool] || '';
   }
@@ -226,8 +252,24 @@
 
     if (v.tool) {
       const type = v.tool;
-      // 点击同类型多配方设备 → 切换配方
-      if (existing && existing.type === type && existing.def.recipes && existing.def.recipes.length > 1) {
+      if (type === 'belt' && existing && existing.type === 'belt') {
+        // 点击已有传送带:等级更低则升级,然后从该格继续拖拽铺设
+        if (existing.tier < v.beltTier) {
+          const diff = CFG.BELT_LEVELS[v.beltTier - 1].cost - CFG.BELT_LEVELS[existing.tier - 1].cost;
+          if (sim.canAfford(diff)) {
+            sim.spend(diff);
+            existing.tier = v.beltTier;
+            existing.speed = CFG.BELT_LEVELS[v.beltTier - 1].speed;
+            sim.addFloatText(x + 0.5, y - 0.1, '升级为 ' + CFG.BELT_LEVELS[v.beltTier - 1].name, '#ffe6a8');
+          } else {
+            sim.notify('信仰配额不足(升级需要 ' + diff + ')');
+          }
+        }
+        v.drag = { type: 'belt', x: x, y: y };
+        v.selected = existing;
+        v.selectedCore = false;
+      } else if (existing && existing.type === type && existing.def.recipes && existing.def.recipes.length > 1) {
+        // 点击同类型多配方设备 → 切换配方
         const rid = recipeFor(type);
         if (sim.setRecipe(existing, rid)) {
           sim.addFloatText(x + 0.5, y - 0.1, '切换为 ' + CFG.RECIPES[rid].name, '#ffe6a8');
@@ -235,7 +277,7 @@
         v.selected = existing;
         v.selectedCore = false;
       } else {
-        const res = placeBuilding(type, x, y, v.dir, recipeFor(type));
+        const res = placeBuilding(type, x, y, v.dir, recipeFor(type), v.beltTier);
         if (res.ok) {
           v.selected = null;
           v.selectedCore = false;
@@ -379,10 +421,11 @@
       '<div class="card-orn">✦ ✦ ✦</div>' +
       '<h1>炽天工坊</h1>' +
       '<p class="sub">第五重天 · 天使铸造厂</p>' +
-      '<p>人类军队正从右侧云海逼近。在矿点上放置<b>采料机</b>,用<b>传送带</b>把八种神圣原料送进<b>圣光熔炉 / 铸翼机 / 祭骨台</b>,制成<b>骨架、羽翼、光环、灵魂核</b>,再送进<b>铸造台</b>铸出<b>侍天使</b>迎击敌人。</p>' +
-      '<p>击杀敌人获得<b>信仰配额</b>,用来建造更多设备;守不住<b>工坊核心</b>(左侧圣殿)就会陷落。</p>' +
+      '<p>人类军队正从右侧云海逼近。在矿点上放置<b>采料机</b>,用<b>传送带</b>把八种神圣原料送进加工设备,制成<b>骨架、羽翼、光环、灵魂核</b>,再送进<b>铸造台</b>铸出天使迎击敌人。</p>' +
+      '<p>用<b>信仰配额</b>建造与升级;进阶设备可铸造 <b>T2 守卫天使 → T3 独眼炽天使 → T4 多眼炽天使 → T5 梅塔特隆型</b>。注意<b>神学纯度</b>:铸造会消耗纯度,纯度越低越容易产出属性随机的<b>残次天使</b>。</p>' +
+      '<p>敌人有步兵、坦克、防空炮、P-51、雷达站、探照灯与轰炸机——守不住<b>工坊核心</b>(左侧圣殿)就会陷落。</p>' +
       '<div class="keys">' +
-      '<span><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd><kbd>Y</kbd> 选择建筑</span>' +
+      '<span><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd><kbd>U</kbd><kbd>I</kbd><kbd>O</kbd><kbd>Y</kbd> 选择建筑</span>' +
       '<span><kbd>左键</kbd> 建造 / 选中 · 拖动连铺</span>' +
       '<span><kbd>右键</kbd> 拆除 / 取消工具</span>' +
       '<span><kbd>F</kbd> / <kbd>滚轮</kbd> 旋转</span>' +
@@ -437,6 +480,16 @@
       hpBarEl.classList.toggle('low', hpRatio <= 0.3);
     }
 
+    // 神学纯度
+    if (CFG.PURITY.enabled) {
+      const p = sim.purity;
+      setText('hud-purity', Math.floor(p) + '%');
+      if (purityBarEl) {
+        purityBarEl.style.width = p.toFixed(1) + '%';
+        purityBarEl.classList.toggle('low', p < 40);
+      }
+    }
+
     btnPause.textContent = state.paused ? '▶ 继续' : '⏸ 暂停';
     btnPause.classList.toggle('active', state.paused);
     btnSpeed1.classList.toggle('active', state.speed === 1);
@@ -449,7 +502,7 @@
       const btn = state.buildButtons[type];
       if (!btn) continue;
       btn.classList.toggle('active', state.view.tool === type);
-      btn.classList.toggle('poor', !sim.canAfford(CFG.DEVICES[type].cost));
+      btn.classList.toggle('poor', !sim.canAfford(buildCost(type)));
     }
   }
 
@@ -485,21 +538,26 @@
   // ---------- 侧边栏:配方速查(静态) ----------
   function buildRecipeList() {
     if (!recipeListEl) return;
-    const parts = ['halo', 'soulCore', 'wings', 'skeleton'];
-    const units = ['seraphT1'];
-    let h = '<div class="rl-group"><div class="rl-title">原料 → 中间件</div>';
-    for (const rid of parts) {
-      const r = CFG.RECIPES[rid];
-      h += '<div class="rl-row">' + recipeFormula(rid) + ' <span class="dim">(' + CFG.DEVICES[r.device].name + ' ' + CFG.DEVICES[r.device].hotkey + ')</span></div>';
+    const groups = [
+      { title: '原料 → 基础中间件', ids: ['halo', 'soulCore', 'wings', 'skeleton'] },
+      { title: '第二阶段:进阶中间件', ids: ['radiance', 'greaterWings', 'seraphEye', 'holyArmor', 'rune'] },
+      { title: '最终铸造(T1 ~ T5)', ids: ['seraphT1', 'guardianT2', 'seraphT3', 'seraphT4', 'metatronT5'] },
+    ];
+    let h = '';
+    for (const g of groups) {
+      h += '<div class="rl-group"><div class="rl-title">' + g.title + '</div>';
+      for (const rid of g.ids) {
+        const r = CFG.RECIPES[rid];
+        const dev = CFG.DEVICES[r.device];
+        h += '<div class="rl-row">' + r.name + ': ' + recipeFormula(rid) + ' <span class="dim">(' + dev.name + ' ' + dev.hotkey + ')</span></div>';
+      }
+      h += '</div>';
     }
-    h += '</div><div class="rl-group"><div class="rl-title">最终铸造</div>';
-    for (const rid of units) {
-      const r = CFG.RECIPES[rid];
-      h += '<div class="rl-row">' + recipeFormula(rid) + ' <span class="dim">(' + CFG.DEVICES[r.device].name + ' ' + CFG.DEVICES[r.device].hotkey + ')</span></div>';
-    }
-    h += '</div><div class="rl-group"><div class="rl-title">提示</div>' +
+    h += '<div class="rl-group"><div class="rl-title">提示</div>' +
       '<div class="rl-row dim">设备箭头方向是输出口;原料从任意一侧的传送带送入即可。</div>' +
-      '<div class="rl-row dim">矿点上的字:血·尘·骨·棉·泪·油·饼·灰</div></div>';
+      '<div class="rl-row dim">矿点上的字:血·尘·骨·棉·泪·油·饼·灰</div>' +
+      '<div class="rl-row dim">传送带 T1/T2/T3 速度 2.0 / 3.0 / 4.2 格每秒;铸造消耗神学纯度,纯度低会出残次品。</div>' +
+      '<div class="rl-row dim">反制:雷达站给附近敌人加速加攻速;探照灯锁定 6 格内天使使其增伤 35%;轰炸机范围轰炸。</div></div>';
     recipeListEl.innerHTML = h;
   }
 
@@ -528,7 +586,15 @@
     } else if (def.recipes) {
       h += '<div class="info-line">配方:' + recipeFormula(def.recipes[0]) + '</div>';
     } else if (type === 'belt') {
-      h += '<div class="info-line">当前等级:T1 · 速度 ' + CFG.BELT_LEVELS[0].speed + ' 格/秒</div>';
+      h += '<div class="buf-title">选择传送带等级(点击低等级传送带可升级)</div>';
+      h += '<div class="recipe-opts">';
+      for (const lv of CFG.BELT_LEVELS) {
+        h += '<button type="button" class="recipe-btn' + (state.view.beltTier === lv.level ? ' active' : '') +
+          '" data-action="pick-belt-tier" data-tier="' + lv.level + '">' +
+          '<span class="r-name">T' + lv.level + ' · ' + lv.name + '</span>' +
+          '<span class="r-formula">速度 ' + lv.speed + ' 格/秒 · 造价 ✦' + lv.cost + '</span></button>';
+      }
+      h += '</div>';
     } else if (type === 'extractor') {
       h += '<div class="info-line">采集间隔:' + def.speed + 's · 缓存上限:' + def.buffer + '</div>';
     }
@@ -545,7 +611,8 @@
       h += '<div class="info-line">缓存:' + b.buffer.length + ' / ' + b.def.buffer + '</div>';
       h += '<div class="info-line dim">' + b.def.desc + '</div>';
     } else if (b.type === 'belt') {
-      h += '<div class="info-line">等级:T' + b.tier + ' · 速度 ' + b.speed + ' 格/秒</div>';
+      const lv = CFG.BELT_LEVELS[b.tier - 1] || CFG.BELT_LEVELS[0];
+      h += '<div class="info-line">等级:T' + lv.level + ' ' + lv.name + ' · 速度 ' + b.speed + ' 格/秒</div>';
       const names = b.items.map((it) => CFG.ITEMS[it.id].name);
       h += '<div class="info-line">携带物品:' + (names.length ? names.join('、') : '空') + '</div>';
       h += '<div class="info-line dim">' + b.def.desc + '</div>';
@@ -584,7 +651,20 @@
       }
       h += '<div class="info-line">状态:<b>' + st + '</b> · 累计产出 ' + (b.produced || 0) + '</div>';
       if (r.output.type === 'unit' && CFG.ANGELS[r.output.id]) {
-        h += '<div class="info-line dim">' + CFG.ANGELS[r.output.id].desc + '</div>';
+        const ad = CFG.ANGELS[r.output.id];
+        if (CFG.PURITY.enabled) {
+          const sim = state.sim;
+          const dc = sim.defectChance();
+          h += '<div class="info-line">消耗纯度:<b class="cost">' + (r.purityCost || 0) + '</b> · 当前残次概率 <b class="' + (dc > 0.25 ? 'danger' : 'cost') + '">' + Math.floor(dc * 100) + '%</b></div>';
+          h += '<div class="info-line dim">神学纯度 ' + Math.floor(sim.purity) + '%,每秒恢复 ' + CFG.PURITY.regenPerSec + ',击退一波 +' + CFG.PURITY.waveClearBonus + '。纯度越低越易出残次品。</div>';
+        }
+        h += '<div class="info-line dim">' + ad.desc + '</div>';
+        if (ad.splash || ad.multiShot) {
+          let feat = '特性:';
+          if (ad.multiShot > 1) feat += '同时攻击 ' + ad.multiShot + ' 个目标 ';
+          if (ad.splash) feat += '范围伤害(半径 ' + ad.splash + ' 格)';
+          h += '<div class="info-line dim">' + feat + '</div>';
+        }
       }
     }
     h += '<div class="info-line dim">右键拆除并返还 ' + Math.floor(b.def.cost * CFG.REFUND_RATE) + ' 信仰</div>';
@@ -677,6 +757,9 @@
       const rid = btn.dataset.recipe;
       if (act === 'pick-recipe') {
         v.recipe[device] = rid;
+        refreshInfoPanel();
+      } else if (act === 'pick-belt-tier') {
+        v.beltTier = Number(btn.dataset.tier) || 1;
         refreshInfoPanel();
       } else if (act === 'switch-recipe') {
         if (v.selected && v.selected.type === device) {
@@ -776,6 +859,71 @@
     if (en[2]) { en[2].x = 28.5; en[2].y = 3.5; en[2].laneY = 3.5; }
   }
 
+  // 第二阶段演示模式(#demo2):新设备、三级传送带、T1~T5 天使与全部敌人
+  function runDemo2() {
+    startGame();
+    const sim = state.sim;
+    const w = state.world;
+    sim.faith = 99999;
+    const put = (type, x, y, dir, rid, tier) => placeBuilding(type, x, y, dir, rid, tier);
+    // 铸造台(配方:梅塔特隆型)与四台直接供料的设备
+    put('foundry', 17, 9, 0, 'metatronT5');
+    put('eyeInfuser', 17, 8, 1, 'seraphEye');
+    put('armorForge', 16, 9, 0, 'holyArmor');
+    put('runePress', 18, 9, 2, 'rune');
+    put('furnace', 17, 10, 3, 'radiance');
+    put('wingMachine', 15, 9, 0, 'greaterWings');
+    // 三级传送带各一条
+    for (let x = 11; x <= 14; x++) put('belt', x, 11, 0, null, 1);
+    for (let x = 11; x <= 14; x++) put('belt', x, 12, 0, null, 2);
+    for (let x = 11; x <= 14; x++) put('belt', x, 13, 0, null, 3);
+    const b1 = w.getBuilding(13, 11);
+    const b2 = w.getBuilding(13, 12);
+    const b3 = w.getBuilding(13, 13);
+    if (b1) { sim.beltInsert(b1, 'radiance', 0.1); sim.beltInsert(b1, 'seraphEye', 0.55); }
+    if (b2) { sim.beltInsert(b2, 'greaterWings', 0.05); sim.beltInsert(b2, 'holyArmor', 0.5); }
+    if (b3) { sim.beltInsert(b3, 'rune', 0.1); sim.beltInsert(b3, 'soulCore', 0.45); sim.beltInsert(b3, 'halo', 0.75); }
+    // 给五台设备预填原料
+    const feed = (bx, by, items) => {
+      const b = w.getBuilding(bx, by);
+      if (!b) return;
+      for (const [id, n] of items) {
+        for (let i = 0; i < n; i++) sim.machineAccept(b, id);
+      }
+    };
+    feed(17, 8, [['lightDust', 2], ['holyBlood', 2], ['soulCore', 1]]);
+    feed(16, 9, [['skeleton', 1], ['goldenTear', 2], ['holyOil', 1]]);
+    feed(18, 9, [['sinAsh', 2], ['communionBread', 1], ['halo', 1]]);
+    feed(17, 10, [['lightDust', 3], ['goldenTear', 2]]);
+    feed(15, 9, [['wings', 2], ['holyOil', 1], ['lightDust', 1]]);
+    feed(17, 9, [['greaterWings', 3], ['holyArmor', 2], ['seraphEye', 2], ['rune', 2], ['radiance', 2], ['soulCore', 3]]);
+    // 各阶天使 + 两名残次品
+    sim.spawnAngel('angel_t1', 25.5, 3.5);
+    sim.spawnAngel('angel_t2', 26.0, 6.5);
+    sim.spawnAngel('angel_t3', 26.5, 9.5);
+    sim.spawnAngel('angel_t4', 27.0, 12.0);
+    sim.spawnAngel('angel_t5', 27.5, 15.0);
+    sim.spawnAngel('angel_t1', 24.0, 4.8, true);
+    sim.spawnAngel('angel_t3', 24.5, 13.5, true);
+    // 全部敌人
+    sim.wave = 1;
+    sim.phase = 'prep';
+    sim.prepTimer = 30;
+    const place = (type, x, lane) => {
+      const e = sim.spawnEnemy(type, lane);
+      if (!e) return;
+      e.x = x;
+      if (!e.def.flying) { e.y = lane + 0.5; e.laneY = e.y; }
+    };
+    place('infantry', 30.2, 2);
+    place('tank', 30.0, 5);
+    place('aaGun', 30.8, 11);
+    place('searchlight', 29.6, 14);
+    place('radar', 30.6, 8);
+    place('p51', 29.8, 4);
+    place('bomber', 30.4, 13);
+  }
+
   // ---------- 启动 ----------
   function init() {
     canvas.width = CFG.COLS * T + M * 2;
@@ -787,6 +935,8 @@
     newGame();
     if (location.hash === '#demo') {
       runDemo();
+    } else if (location.hash === '#demo2') {
+      runDemo2();
     } else {
       showWelcome();
     }
