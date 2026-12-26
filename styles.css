@@ -119,6 +119,9 @@ body {
 .purity-bar i { background: linear-gradient(90deg, #7ee8ff, #b99cff); box-shadow: 0 0 8px rgba(150, 180, 255, 0.6); }
 .purity-bar i.low { background: linear-gradient(90deg, #ff9a3c, #ff5c6c); }
 .danger { color: var(--red) !important; }
+.st-ok { color: var(--green); }
+.st-occ { color: var(--gold); }
+.st-bad { color: var(--red); }
 
 .hud-buttons { display: flex; align-items: center; gap: 6px; }
 .hud-btn {

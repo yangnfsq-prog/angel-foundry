@@ -191,9 +191,30 @@
     }
 
     // ---------- 建筑生产 ----------
+    // 是否为传送带类(含地下隧道入口/出口)
+    isBeltLike(b) {
+      return !!b && (b.type === 'belt' || b.type === 'tunnel');
+    }
+
+    // 查找地下隧道入口对应的出口:沿入口箭头方向 2~maxSpan 格内最近的同向出口(中间格不占用)
+    findTunnelExit(ent) {
+      if (!ent || ent.type !== 'tunnel' || ent.role !== 'in') return null;
+      const d = CFG.DIRS[ent.dir];
+      const maxSpan = (CFG.DEVICES.tunnel && CFG.DEVICES.tunnel.maxSpan) || 8;
+      const w = this.world;
+      for (let step = 2; step <= maxSpan; step++) {
+        const x = ent.x + d.x * step;
+        const y = ent.y + d.y * step;
+        if (!w.inBounds(x, y)) break;
+        const b = w.getBuilding(x, y);
+        if (b && b.type === 'tunnel' && b.role === 'out' && b.dir === ent.dir) return b;
+      }
+      return null;
+    }
+
     updateBuildings(dt) {
       this.world.buildings.forEach((b) => {
-        if (b.type === 'belt') return;
+        if (this.isBeltLike(b)) return;
         if (b.type === 'extractor') this.updateExtractor(b, dt);
         else this.updateMachine(b, dt);
       });
@@ -297,13 +318,17 @@
       }
     }
 
-    // 设备 / 采料机向相邻格输出物品
+    // 设备 / 采料机向相邻格输出物品(传送带、地下隧道入口、加工设备可接收;隧道出口不接受外部塞入)
     tryPushToCell(x, y, itemId) {
       const w = this.world;
       if (!w.inBounds(x, y)) return false;
       const nb = w.getBuilding(x, y);
       if (!nb) return false;
       if (nb.type === 'belt') return this.beltInsert(nb, itemId, 0);
+      if (nb.type === 'tunnel') {
+        if (nb.role === 'in') return this.beltInsert(nb, itemId, 0);
+        return false;
+      }
       if (nb.type === 'extractor') return false;
       return this.machineAccept(nb, itemId);
     }
@@ -329,10 +354,10 @@
       return true;
     }
 
-    // ---------- 传送带(速度由等级决定) ----------
+    // ---------- 传送带(速度由等级决定;含地下隧道入口/出口) ----------
     updateBelts(dt) {
       this.world.buildings.forEach((b) => {
-        if (b.type !== 'belt') return;
+        if (!this.isBeltLike(b)) return;
         const items = b.items;
         if (!items.length) return;
         const d = CFG.DIRS[b.dir];
@@ -344,6 +369,20 @@
             // 队首:到达出口时尝试转移给下一格
             if (np >= 1) {
               const over = np - 1;
+              // 地下隧道入口:直接送到配对的出口(跳过中间格);未配对时退化为普通传送带
+              if (b.type === 'tunnel' && b.role === 'in') {
+                const exit = this.findTunnelExit(b);
+                if (exit) {
+                  if (this.beltInsert(exit, it.id, over)) {
+                    items.splice(i, 1);
+                    i--;
+                    continue;
+                  }
+                  np = 1;   // 出口堵塞,停在入口等待
+                  it.pos = np;
+                  continue;
+                }
+              }
               if (this.beltTransfer(b, b.x + d.x, b.y + d.y, it.id, over)) {
                 items.splice(i, 1);
                 i--;
@@ -361,13 +400,17 @@
       });
     }
 
-    // 传送带出口的物品转移到下一格:可以是传送带,也可以是加工设备
+    // 传送带出口的物品转移到下一格:可以是传送带、地下隧道入口,也可以是加工设备
     beltTransfer(b, tx, ty, itemId, over) {
       const w = this.world;
       if (!w.inBounds(tx, ty)) return false;
       const nb = w.getBuilding(tx, ty);
       if (!nb || nb === b) return false;
       if (nb.type === 'belt') return this.beltInsert(nb, itemId, over);
+      if (nb.type === 'tunnel') {
+        if (nb.role === 'in') return this.beltInsert(nb, itemId, over);
+        return false;
+      }
       if (nb.type === 'extractor') return false;
       return this.machineAccept(nb, itemId);
     }

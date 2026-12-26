@@ -28,6 +28,16 @@
         'M14 5.4l6.2 6.6-6.2 6.6h3.6l6.2-6.6-6.2-6.6z',
       ],
     },
+    // 地下隧道 = 拱门洞口(地下传送带)
+    tunnel: {
+      fills: [
+        'M3 21V11a9 9 0 0 1 18 0v10h-5.2v-9.4a3.8 3.8 0 0 0-7.6 0V21z',
+      ],
+      lines: [
+        { d: 'M9.4 17.6h5.2', w: 1.2, cut: true },
+        { d: 'M10.2 13.6h3.6', w: 1.1, cut: true },
+      ],
+    },
     // 圣光熔炉 = 火焰炉
     furnace: {
       fills: [
@@ -103,6 +113,7 @@
   const ICON_COLORS = {
     extractor: '#ffb84d',
     belt: '#5fd8ff',
+    tunnel: '#b58cff',
     furnace: '#ff6a3d',
     wingMachine: '#a8d8ff',
     boneAltar: '#e9e3d0',

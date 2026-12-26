@@ -96,7 +96,12 @@
     },
     belt: {
       name: '传送带', category: '物流', hotkey: 'W', cost: 2,
-      desc: '运送原料与零件。按住左键拖动可连续铺设并自动转向;可选 T1/T2/T3 三个速度等级,点击低等级传送带可升级。',
+      desc: '运送原料与零件。按住左键拖动可连续铺设并自动转向(被阻挡的格子会标红并自动跳过);可选 T1/T2/T3 三个速度等级,点击低等级传送带可升级。',
+    },
+    tunnel: {
+      name: '地下隧道', category: '物流', hotkey: 'P', cost: 3,
+      desc: '地下传送带:先放入口(朝向即传送方向),再沿箭头方向 2~8 格处放出口;中间格子不被占用,可让另一条传送带或建筑从上方跨线通过。',
+      maxSpan: 8,   // 入口到出口的最大格距
     },
     furnace: {
       name: '圣光熔炉', category: '加工', hotkey: 'E', cost: 45,
@@ -136,7 +141,7 @@
   };
 
   // 建筑菜单顺序
-  const BUILD_ORDER = ['extractor', 'belt', 'furnace', 'wingMachine', 'boneAltar', 'eyeInfuser', 'armorForge', 'runePress', 'foundry'];
+  const BUILD_ORDER = ['extractor', 'belt', 'tunnel', 'furnace', 'wingMachine', 'boneAltar', 'eyeInfuser', 'armorForge', 'runePress', 'foundry'];
 
   // 传送带等级:3 级速度
   const BELT_LEVELS = [

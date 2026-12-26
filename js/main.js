@@ -49,6 +49,7 @@
   const tbZoomOut = document.getElementById('tb-zoom-out');
   const tbFit = document.getElementById('tb-fit');
   const tbFitLabel = document.getElementById('tb-fit-label');
+  const tbUndo = document.getElementById('tb-undo');
   // 手机端:底部可折叠「建造/信息」面板 + 可拖动操作悬浮窗
   const sheetEl = document.getElementById('sidebar');
   const sheetToggle = document.getElementById('sheet-toggle');
@@ -82,9 +83,13 @@
       selected: null,     // 选中的建筑对象
       selectedCore: false,
       hover: null,        // 鼠标所在格 {x, y}
-      drag: null,         // 传送带连铺拖拽 {type:'belt', x, y}
+      drag: null,         // 传送带连铺拖拽 {type:'belt', last:{x,y}, stroke}
       rightDrag: false,   // 拆除工具(左键)拖动拆除中
       rightPending: null, // 鼠标右键按下待抬起确认(未滑动才视为右键单击,避免与浏览器右键手势冲突)
+      pendingTunnel: null, // 地下隧道:已放置待配对的入口 {x, y, dir}
+      previewDir: null,   // 拖拽 / 隧道预览时的虚影朝向(覆盖 view.dir)
+      blockedMarks: [],   // 拖拽遇到阻挡格时的红色 ✕ 标记 [{x, y, until}]
+      undoStack: [],      // 整段撤销栈(每段传送带铺设一条记录)
       panMode: false,     // 触屏「移动视图」模式:拖动平移,双指捏合缩放
       fit: null,          // 手机地图显示方式:null=自动(竖屏全览/横屏铺满)、'cover' 铺满、'contain' 全览
       pendingTap: null,   // 选择模式下的触屏手势(轻点选中 / 滑动平移 / 双指缩放)
@@ -223,6 +228,10 @@
     v.pendingTap = null;
     v.rightPending = null;
     v.rightDrag = false;
+    v.pendingTunnel = null;
+    v.previewDir = null;
+    v.blockedMarks = [];
+    v.undoStack = [];
     v.cam.zoom = 1;
     v.cam.x = 0;
     v.cam.y = 0;
@@ -253,36 +262,171 @@
     return CFG.DEVICES[type].cost;
   }
 
-  function placeBuilding(type, x, y, dir, recipeId, tier) {
+  // ---------- 整段撤销 / 阻挡标记 / 格子状态 ----------
+  function strokePlace(stroke, b, cost) {
+    if (!stroke) return;
+    stroke.actions.push({ kind: 'place', x: b.x, y: b.y, cost: cost });
+    stroke.placed[b.x + ',' + b.y] = true;
+  }
+  function strokeDir(stroke, b, prevDir) {
+    if (!stroke || prevDir === b.dir) return;
+    stroke.actions.push({ kind: 'dir', x: b.x, y: b.y, prevDir: prevDir });
+  }
+  function strokeUpgrade(stroke, x, y, prevTier, prevSpeed, cost) {
+    if (!stroke) return;
+    stroke.actions.push({ kind: 'upgrade', x: x, y: y, prevTier: prevTier, prevSpeed: prevSpeed, cost: cost });
+  }
+  function pushUndoStroke(stroke) {
+    if (!stroke || !stroke.actions.length) return;
+    const v = state.view;
+    v.undoStack.push(stroke);
+    if (v.undoStack.length > 40) v.undoStack.shift();
+  }
+  // 某格是否属于本段铺设(本段放置的格子,或拖拽起始格)
+  function isStrokeCell(stroke, x, y) {
+    if (!stroke) return false;
+    return !!stroke.placed[x + ',' + y] || stroke.startKey === x + ',' + y;
+  }
+
+  // 整段撤销上一段传送带铺设(移除本段放置的格子并返还花费,恢复被转向 / 升级的传送带)
+  function undoLastStroke() {
+    const v = state.view;
+    const stroke = v.undoStack.pop();
+    if (!stroke || !state.world) {
+      if (state.sim) state.sim.notify('没有可撤销的铺设记录');
+      return;
+    }
+    const w = state.world;
+    let removed = 0;
+    let refund = 0;
+    for (let i = stroke.actions.length - 1; i >= 0; i--) {
+      const a = stroke.actions[i];
+      if (a.kind === 'place') {
+        const b = w.getBuilding(a.x, a.y);
+        if (b && b.type === 'belt') {
+          w.removeBuilding(a.x, a.y);
+          if (v.selected === b) v.selected = null;
+          removed++;
+          refund += a.cost;
+        }
+      } else if (a.kind === 'dir') {
+        const b = w.getBuilding(a.x, a.y);
+        if (b && b.type === 'belt') b.dir = a.prevDir;
+      } else if (a.kind === 'upgrade') {
+        const b = w.getBuilding(a.x, a.y);
+        if (b && b.type === 'belt') {
+          b.tier = a.prevTier;
+          b.speed = a.prevSpeed;
+          refund += a.cost;
+        }
+      }
+    }
+    if (refund > 0) state.sim.addFaith(refund);
+    state.sim.notify('已撤销上一段传送带:移除 ' + removed + ' 格' + (refund > 0 ? ',返还 ✦' + refund : ''));
+    audio.demolish();
+    updateBuildStates();
+    refreshInfoPanel();
+  }
+
+  // 拖拽遇到阻挡格:红色 ✕ 标记(短暂显示)
+  function markBlocked(x, y) {
+    const v = state.view;
+    const until = performance.now() / 1000 + 1.6;
+    for (const m of v.blockedMarks) {
+      if (m.x === x && m.y === y) { m.until = until; return; }
+    }
+    v.blockedMarks.push({ x: x, y: y, until: until });
+    if (v.blockedMarks.length > 40) v.blockedMarks.shift();
+  }
+
+  // 悬停格状态:可建造 / 被占用 / 地形阻挡
+  function cellStatus(x, y) {
+    const w = state.world;
+    if (!w || !w.inBounds(x, y)) return { kind: 'terrain', html: '<b class="st-bad">地形阻挡</b>' };
+    if (w.isObstacle(x, y)) return { kind: 'terrain', html: '<b class="st-bad">地形阻挡</b>(圣域岩柱)' };
+    if (w.isCore(x, y)) return { kind: 'occupied', html: '<b class="st-occ">被占用</b>(工坊核心)' };
+    const b = w.getBuilding(x, y);
+    if (b) return { kind: 'occupied', html: '<b class="st-occ">被占用</b>(' + b.def.name + ')' };
+    const resId = w.getResource(x, y);
+    if (resId) return { kind: 'ok', html: '<b class="st-ok">可建造</b> · 矿点(' + CFG.RESOURCES[resId].name + ')' };
+    return { kind: 'ok', html: '<b class="st-ok">可建造</b>' };
+  }
+
+  function placeBuilding(type, x, y, dir, recipeId, tier, opts, stroke, silent) {
     const w = state.world;
     const sim = state.sim;
-    if (!w.inBounds(x, y) || w.isCore(x, y) || w.getBuilding(x, y)) {
-      sim.notify('这里无法建造');
-      audio.fail();
-      return { ok: false };
+    if (!w.inBounds(x, y) || w.isCore(x, y) || w.isObstacle(x, y) || w.getBuilding(x, y)) {
+      if (!silent) {
+        sim.notify(w.isObstacle(x, y) ? '地形阻挡,无法建造' : '这里无法建造');
+        audio.fail();
+      }
+      return { ok: false, reason: w.isObstacle(x, y) ? 'terrain' : 'occupied' };
     }
     if (type === 'extractor' && !w.getResource(x, y)) {
-      sim.notify('采料机只能放在矿点上');
-      audio.fail();
-      return { ok: false };
+      if (!silent) {
+        sim.notify('采料机只能放在矿点上');
+        audio.fail();
+      }
+      return { ok: false, reason: 'no-resource' };
     }
     const beltTier = type === 'belt'
       ? Math.max(1, Math.min(CFG.BELT_LEVELS.length, tier || state.view.beltTier || 1))
       : 0;
     const cost = buildCost(type, beltTier);
     if (!sim.canAfford(cost)) {
-      sim.notify('信仰配额不足(需要 ' + cost + ')');
-      audio.fail();
-      return { ok: false };
+      if (!silent) {
+        sim.notify('信仰配额不足(需要 ' + cost + ')');
+        audio.fail();
+      }
+      return { ok: false, reason: 'faith' };
     }
     sim.spend(cost);
-    const b = w.createBuilding(type, x, y, dir, recipeId);
+    const b = w.createBuilding(type, x, y, dir, recipeId, opts);
     audio.ding();   // 放置成功:清脆「叮」
     if (type === 'belt') {
       b.tier = beltTier;
       b.speed = CFG.BELT_LEVELS[beltTier - 1].speed;
+      strokePlace(stroke, b, cost);
     }
     return { ok: true, building: b };
+  }
+
+  // 地下隧道放置:第一次点击放入口,第二次沿箭头方向 2~maxSpan 格放出口(中间格不占用)
+  function handleTunnelClick(x, y) {
+    const v = state.view;
+    const w = state.world;
+    const sim = state.sim;
+    const def = CFG.DEVICES.tunnel;
+    if (!w.inBounds(x, y) || w.isCore(x, y) || w.isObstacle(x, y) || w.getBuilding(x, y)) {
+      sim.notify(w.isObstacle(x, y) ? '地形阻挡,无法放置隧道' : '这里无法放置隧道');
+      audio.fail();
+      return;
+    }
+    if (!v.pendingTunnel) {
+      const res = placeBuilding('tunnel', x, y, v.dir, null, 1, { role: 'in' });
+      if (res.ok) {
+        v.pendingTunnel = { x: x, y: y, dir: v.dir };
+        v.selected = null;
+        v.selectedCore = false;
+        sim.notify('已放置隧道入口,请在箭头方向 2~' + def.maxSpan + ' 格处点击放置出口');
+      }
+      return;
+    }
+    const pt = v.pendingTunnel;
+    const d = CFG.DIRS[pt.dir];
+    const dx = x - pt.x, dy = y - pt.y;
+    const dist = dx * d.x + dy * d.y;
+    const aligned = (d.x !== 0) ? (dy === 0 && dx * d.x > 0) : (dx === 0 && dy * d.y > 0);
+    if (!aligned || dist < 2 || dist > def.maxSpan) {
+      sim.notify('出口必须位于入口箭头方向的 2~' + def.maxSpan + ' 格直线上');
+      audio.fail();
+      return;
+    }
+    const res = placeBuilding('tunnel', x, y, pt.dir, null, 1, { role: 'out' });
+    if (res.ok) {
+      v.pendingTunnel = null;
+      sim.notify('地下隧道已连通(' + dist + ' 格):物料从入口直达出口,中间格不占用');
+    }
   }
 
   function demolishAt(x, y) {
@@ -304,18 +448,43 @@
     return !state.world.getBuilding(b.x, b.y) || state.world.getBuilding(b.x, b.y) !== b;
   }
 
-  // 检查当前光标位置能否放置工具
+  // 检查当前光标位置能否放置工具(同时计算预览虚影朝向)
   function updateGhostInfo() {
     const v = state.view;
     v.canPlace = false;
     v.ghostGlyph = '';
+    v.previewDir = null;
     if (!v.tool || !v.hover || v.panMode) return;
     if (v.tool === 'demolish') return;   // 拆除工具只显示红色 ✕ 预览
     const w = state.world;
     const x = v.hover.x;
     const y = v.hover.y;
     const existing = w.getBuilding(x, y);
-    let ok = w.inBounds(x, y) && !w.isCore(x, y) && !w.getBuilding(x, y);
+    // 拖拽铺传送带中:预览虚影方向跟随拖动路径;被占用 / 地形阻挡 / 短路时显示红色,不可放置
+    if (v.tool === 'belt' && v.drag && v.drag.last) {
+      const dl = v.drag.last;
+      const dx = x - dl.x, dy = y - dl.y;
+      v.previewDir = (Math.abs(dx) + Math.abs(dy) === 1 && w.inBounds(x, y)) ? dirFromDelta(dx, dy) : v.dir;
+      v.canPlace = w.isBuildable(x, y) && !existing && state.sim.canAfford(buildCost('belt'));
+      return;
+    }
+    // 地下隧道:未放入口时预览入口;已放入口时按出口规则判定(同一直线、2~maxSpan 格)
+    if (v.tool === 'tunnel') {
+      const def = CFG.DEVICES.tunnel;
+      if (!v.pendingTunnel) {
+        v.canPlace = w.isBuildable(x, y) && !existing && state.sim.canAfford(def.cost);
+      } else {
+        const pt = v.pendingTunnel;
+        const d = CFG.DIRS[pt.dir];
+        const dx = x - pt.x, dy = y - pt.y;
+        const dist = dx * d.x + dy * d.y;
+        const aligned = (d.x !== 0) ? (dy === 0 && dx * d.x > 0) : (dx === 0 && dy * d.y > 0);
+        v.previewDir = pt.dir;
+        v.canPlace = aligned && dist >= 2 && dist <= def.maxSpan && w.isBuildable(x, y) && !existing && state.sim.canAfford(def.cost);
+      }
+      return;
+    }
+    let ok = w.isBuildable(x, y) && !existing;
     if (ok && v.tool === 'extractor' && !w.getResource(x, y)) ok = false;
     if (ok && !state.sim.canAfford(buildCost(v.tool))) ok = false;
     // 已存在同类型设备时,点击可切换配方 / 升级传送带 / 从该格继续拖拽,预览也显示为可点
@@ -324,7 +493,6 @@
       else if (existing.type === 'belt') ok = true;
     }
     v.canPlace = ok;
-    v.ghostGlyph = '';
   }
 
   // ---------- 工具选择 ----------
@@ -335,6 +503,7 @@
     v.panDrag = null;
     v.pendingTap = null;
     v.rightPending = null;
+    v.pendingTunnel = null;
     v.touches.clear();
     v.drag = null;
     v.rightDrag = false;
@@ -357,6 +526,7 @@
     v.rightPending = null;
     v.panDrag = null;
     v.pendingTap = null;
+    v.pendingTunnel = null;
     v.touches.clear();
     v.activePointer = null;
     v.activeButton = 0;
@@ -376,6 +546,7 @@
     v.rightPending = null;
     v.panDrag = null;
     v.pendingTap = null;
+    v.pendingTunnel = null;
     v.touches.clear();
     v.activePointer = null;
     v.activeButton = 0;
@@ -638,6 +809,13 @@
       refreshInfoPanel();
       return;
     }
+    // 地下隧道工具:左键点击放置入口 / 出口
+    if (v.tool === 'tunnel') {
+      if (e.button !== 0 || !v.hover) return;
+      handleTunnelClick(v.hover.x, v.hover.y);
+      refreshInfoPanel();
+      return;
+    }
     if (e.button !== 0 || !v.hover) return;
     const x = v.hover.x;
     const y = v.hover.y;
@@ -646,20 +824,24 @@
     if (v.tool) {
       const type = v.tool;
       if (type === 'belt' && existing && existing.type === 'belt') {
-        // 点击已有传送带:等级更低则升级,然后从该格继续拖拽铺设
+        // 点击已有传送带:等级更低则升级(计入整段撤销),然后从该格继续拖拽铺设
+        const stroke = { actions: [], placed: {}, startKey: x + ',' + y };
         if (existing.tier < v.beltTier) {
           const diff = CFG.BELT_LEVELS[v.beltTier - 1].cost - CFG.BELT_LEVELS[existing.tier - 1].cost;
           if (sim.canAfford(diff)) {
+            const prevTier = existing.tier;
+            const prevSpeed = existing.speed;
             sim.spend(diff);
             existing.tier = v.beltTier;
             existing.speed = CFG.BELT_LEVELS[v.beltTier - 1].speed;
+            strokeUpgrade(stroke, x, y, prevTier, prevSpeed, diff);
             sim.addFloatText(x + 0.5, y - 0.1, '升级为 ' + CFG.BELT_LEVELS[v.beltTier - 1].name, '#ffe6a8');
           } else {
             sim.notify('信仰配额不足(升级需要 ' + diff + ')');
             audio.fail();
           }
         }
-        v.drag = { type: 'belt', x: x, y: y };
+        v.drag = { type: 'belt', last: { x: x, y: y }, stroke: stroke };
         v.selected = existing;
         v.selectedCore = false;
       } else if (existing && existing.type === type && existing.def.recipes && existing.def.recipes.length > 1) {
@@ -670,12 +852,22 @@
         }
         v.selected = existing;
         v.selectedCore = false;
+      } else if (type === 'belt') {
+        // 开始一段新的传送带铺设(整段可撤销)
+        const stroke = { actions: [], placed: {}, startKey: x + ',' + y };
+        const res = placeBuilding('belt', x, y, v.dir, recipeFor(type), v.beltTier, null, stroke);
+        if (res.ok) {
+          v.selected = null;
+          v.selectedCore = false;
+          v.drag = { type: 'belt', last: { x: x, y: y }, stroke: stroke };
+        } else {
+          markBlocked(x, y);
+        }
       } else {
         const res = placeBuilding(type, x, y, v.dir, recipeFor(type), v.beltTier);
         if (res.ok) {
           v.selected = null;
           v.selectedCore = false;
-          if (type === 'belt') v.drag = { type: 'belt', x: x, y: y };
         }
       }
     } else {
@@ -740,40 +932,56 @@
       return;
     }
 
-    // 拖拽连续铺传送带(自动转向)
+    // 拖拽连续铺传送带(自动转向;被阻挡的格子标红并自动跳过,继续铺设后面的格子)
     if (v.drag && v.drag.type === 'belt' && down) {
       if (!c) return;
       const d = v.drag;
-      if (c.x === d.x && c.y === d.y) return;
-      const dx = c.x - d.x;
-      const dy = c.y - d.y;
-      if (!w.inBounds(c.x, c.y)) return;
-      if (Math.abs(dx) + Math.abs(dy) === 1) {
-        const dir = dirFromDelta(dx, dy);
-        const last = w.getBuilding(d.x, d.y);
-        if (last && last.type === 'belt') last.dir = dir;   // 上一格转向指向新格
-        const res = placeBuilding('belt', c.x, c.y, dir);
-        if (res.ok) {
-          d.x = c.x;
-          d.y = c.y;
-        } else {
-          v.drag = null;
-        }
-      } else {
-        // 跳到了不相邻的格子,结束拖拽链
-        v.drag = null;
+      const last = d.last;
+      if (!last) return;
+      if (c.x === last.x && c.y === last.y) return;
+      const dx = c.x - last.x;
+      const dy = c.y - last.y;
+      if (!w.inBounds(c.x, c.y)) {
+        // 超出地图:视为阻挡并跳过,不再中断整段
+        markBlocked(c.x, c.y);
+        return;
       }
+      if (Math.abs(dx) + Math.abs(dy) !== 1) {
+        // 快速划过不相邻的格子:忽略本次,拖拽继续
+        return;
+      }
+      const dir = dirFromDelta(dx, dy);
+      // 上一格若属于本段铺设(本段放置的格子或起始格),让它转向指向新格;被跳过的阻挡格不旋转
+      const lastB = w.getBuilding(last.x, last.y);
+      if (lastB && lastB.type === 'belt' && isStrokeCell(d.stroke, last.x, last.y)) {
+        const prevDir = lastB.dir;
+        if (prevDir !== dir) {
+          lastB.dir = dir;
+          strokeDir(d.stroke, lastB, prevDir);
+        }
+      }
+      // 尝试在新格铺设;失败则标红并跳过本格,继续响应后续格子
+      const res = placeBuilding('belt', c.x, c.y, dir, null, v.beltTier, null, d.stroke, true);
+      if (!res.ok) {
+        markBlocked(c.x, c.y);
+      }
+      d.last = { x: c.x, y: c.y };
+      refreshInfoPanel();
     }
   }
 
   function onPointerUp(e) {
     const v = state.view;
     if (e && e.pointerType === 'touch') v.touches.delete(e.pointerId);
-    // 鼠标右键单击(未滑动):拆除建筑,或在空地取消当前工具 / 选择
+    // 鼠标右键单击(未滑动):取消待配对的隧道入口 → 拆除建筑,或在空地取消当前工具 / 选择
     if (v.rightPending && (!e || e.pointerId === v.rightPending.id)) {
       const rp = v.rightPending;
       v.rightPending = null;
-      if (rp && e && rp.cell && state.world && state.started && !state.sim.gameOver) {
+      if (v.pendingTunnel) {
+        v.pendingTunnel = null;
+        if (state.sim) state.sim.notify('已取消隧道放置');
+        refreshInfoPanel();
+      } else if (rp && e && rp.cell && state.world && state.started && !state.sim.gameOver) {
         const removed = demolishAt(rp.cell.x, rp.cell.y);
         if (!removed) {
           v.tool = null;
@@ -804,6 +1012,8 @@
       }
     }
     if (!e || e.pointerId === v.activePointer) {
+      // 拖拽段结束:整段计入撤销栈
+      if (v.drag && v.drag.stroke) pushUndoStroke(v.drag.stroke);
       v.drag = null;
       v.rightDrag = false;
       v.activePointer = null;
@@ -818,6 +1028,7 @@
   function onWheel(e) {
     if (!state.view.tool) return;
     e.preventDefault();
+    if (state.view.pendingTunnel) state.view.pendingTunnel = null;   // 旋转朝向时取消待配对入口
     state.view.dir = (state.view.dir + (e.deltaY > 0 ? 1 : 3)) % 4;
     refreshInfoPanel();
   }
@@ -826,6 +1037,13 @@
   function onKeyDown(e) {
     const k = e.key.toLowerCase();
     if (k === ' ' || k === 'tab' || k.indexOf('arrow') === 0) e.preventDefault();
+
+    // Ctrl+Z / Cmd+Z:整段撤销上一段传送带铺设
+    if ((e.ctrlKey || e.metaKey) && k === 'z') {
+      e.preventDefault();
+      if (state.started) undoLastStroke();
+      return;
+    }
 
     if (!state.started) {
       if (k === 'enter' || k === ' ') startGame();
@@ -840,12 +1058,14 @@
       v.tool = null;
       v.selected = null;
       v.selectedCore = false;
+      v.pendingTunnel = null;
       v.drag = null;
       updateBuildStates();
       refreshInfoPanel();
       return;
     }
     if (k === 'f') {
+      if (state.view.pendingTunnel) state.view.pendingTunnel = null;   // 旋转朝向时取消待配对入口
       state.view.dir = (state.view.dir + 1) % 4;
       refreshInfoPanel();
       return;
@@ -1103,8 +1323,20 @@
       h += '</div>';
     } else if (type === 'extractor') {
       h += '<div class="info-line">采集间隔:' + def.speed + 's · 缓存上限:' + def.buffer + '</div>';
+    } else if (type === 'tunnel') {
+      const v = state.view;
+      if (v.pendingTunnel) {
+        h += '<div class="info-line">入口已放置 <span class="info-coord">(' + (v.pendingTunnel.x + 1) + ', ' + (v.pendingTunnel.y + 1) + ')</span> · 朝向 ' + CFG.DIRS[v.pendingTunnel.dir].name + '</div>';
+        h += '<div class="info-line">请在箭头方向 <b>2~' + def.maxSpan + '</b> 格处点击放置<b>出口</b>(右键 / Esc 取消)</div>';
+      } else {
+        h += '<div class="info-line">点击空地放置<b>入口</b>,再沿箭头方向 2~' + def.maxSpan + ' 格处点击放置<b>出口</b>;中间格不占用</div>';
+      }
     }
     h += '<div class="info-line dim">朝向:' + CFG.DIRS[state.view.dir].name + '(F / 滚轮旋转)</div>';
+    if (state.view.hover) {
+      const st = cellStatus(state.view.hover.x, state.view.hover.y);
+      h += '<div class="info-line dim">光标处 (' + (state.view.hover.x + 1) + ', ' + (state.view.hover.y + 1) + '):' + st.html + '</div>';
+    }
     return h;
   }
 
@@ -1175,24 +1407,34 @@
     const w = state.world;
     const hx = v.hover.x;
     const hy = v.hover.y;
+    const st = cellStatus(hx, hy);
+    const coord = '<span class="info-coord">(' + (hx + 1) + ', ' + (hy + 1) + ')</span>';
+    if (w.isObstacle(hx, hy)) {
+      return '<div class="info-title">圣域岩柱' + coord + '</div>' +
+        '<div class="info-line">格子状态:' + st.html + '</div>' +
+        '<div class="info-line dim">成块地形障碍,不可建造 / 通行,可从两侧绕行</div>';
+    }
     const b = w.getBuilding(hx, hy);
     if (b) {
-      return '<div class="info-title">' + b.def.name + '<span class="info-coord">(' + (hx + 1) + ', ' + (hy + 1) + ')</span></div>' +
-        '<div class="info-line dim">左键选中查看详情;右键拆除</div>';
+      return '<div class="info-title">' + b.def.name + coord + '</div>' +
+        '<div class="info-line">格子状态:' + st.html + '</div>' +
+        '<div class="info-line dim">左键选中查看详情;右键单击拆除</div>';
     }
     const resId = w.getResource(hx, hy);
     if (resId) {
       const res = CFG.RESOURCES[resId];
-      return '<div class="info-title">矿点 · <span class="dot" style="background:' + res.color + '"></span> ' + res.name + '</div>' +
+      return '<div class="info-title">矿点 · <span class="dot" style="background:' + res.color + '"></span> ' + res.name + coord + '</div>' +
+        '<div class="info-line">格子状态:' + st.html + '</div>' +
         '<div class="info-line dim">' + res.desc + '</div>' +
         '<div class="info-line">用采料机(<kbd>Q</kbd>)采集</div>';
     }
     if (w.isCore(hx, hy)) {
-      return '<div class="info-title">工坊核心</div>' +
+      return '<div class="info-title">工坊核心' + coord + '</div>' +
+        '<div class="info-line">格子状态:' + st.html + '</div>' +
         '<div class="info-line">工厂生命:' + Math.ceil(state.sim.coreHp) + ' / ' + CFG.CORE.maxHp + '</div>' +
         '<div class="info-line dim">被人类军队攻破即告失败</div>';
     }
-    return '<div class="info-line dim">空地 (' + (hx + 1) + ', ' + (hy + 1) + ')</div>';
+    return '<div class="info-line">格子状态:' + st.html + ' <span class="dim">(' + (hx + 1) + ', ' + (hy + 1) + ')</span></div>';
   }
 
   function refreshInfoPanel() {
@@ -1258,6 +1500,7 @@
     if (tbZoomIn) tbZoomIn.addEventListener('click', () => setZoom(state.view.cam.zoom * 1.45));
     if (tbZoomOut) tbZoomOut.addEventListener('click', () => setZoom(state.view.cam.zoom / 1.45));
     if (tbFit) tbFit.addEventListener('click', toggleFit);
+    if (tbUndo) tbUndo.addEventListener('click', () => undoLastStroke());
 
     // 手机:底部「建造 / 信息」可折叠面板(点击切换;面板上滑展开、下滑收起)
     if (sheetToggle && sheetEl) {
@@ -1428,6 +1671,11 @@
     }
 
     observeAudioEvents();
+    // 清理过期的拖拽阻挡红标
+    if (state.view.blockedMarks.length) {
+      const nowS = ts / 1000;
+      state.view.blockedMarks = state.view.blockedMarks.filter((m) => m.until > nowS);
+    }
     updateGhostInfo();
     state.renderer.draw(sim, state.view, ts / 1000);
     updateHud();
@@ -1491,7 +1739,7 @@
     const sim = state.sim;
     const w = state.world;
     sim.faith = 99999;
-    const put = (type, x, y, dir, rid, tier) => placeBuilding(type, x, y, dir, rid, tier);
+    const put = (type, x, y, dir, rid, tier, opts) => placeBuilding(type, x, y, dir, rid, tier, opts);
     // 铸造台(配方:梅塔特隆型)与四台直接供料的设备
     put('foundry', 17, 9, 0, 'metatronT5');
     put('eyeInfuser', 17, 8, 1, 'seraphEye');
@@ -1517,6 +1765,17 @@
     if (lc1) { sim.beltInsert(lc1, 'goldenTear', 0.2); sim.beltInsert(lc1, 'goldenTear', 0.7); }
     if (lc2) { sim.beltInsert(lc2, 'holyArmor', 0.15); sim.beltInsert(lc2, 'holyArmor', 0.6); }
     if (lc3) { sim.beltInsert(lc3, 'seraphEye', 0.25); sim.beltInsert(lc3, 'soulCore', 0.65); }
+    // 地下隧道跨线示例:纵向传送带穿过横向隧道的中间格(中间格不被隧道占用)
+    put('belt', 22, 8, 1, null, 1);
+    put('belt', 22, 9, 1, null, 1);
+    put('belt', 22, 10, 1, null, 1);
+    put('tunnel', 20, 9, 0, null, 1, { role: 'in' });
+    put('tunnel', 23, 9, 0, null, 1, { role: 'out' });
+    put('belt', 24, 9, 0, null, 1);
+    const tv1 = w.getBuilding(22, 8);
+    const tv2 = w.getBuilding(20, 9);
+    if (tv1) { sim.beltInsert(tv1, 'goldenTear', 0.2); sim.beltInsert(tv1, 'goldenTear', 0.65); }
+    if (tv2) { sim.beltInsert(tv2, 'seraphEye', 0.25); sim.beltInsert(tv2, 'holyArmor', 0.6); }
     const b1 = w.getBuilding(13, 11);
     const b2 = w.getBuilding(13, 12);
     const b3 = w.getBuilding(13, 13);

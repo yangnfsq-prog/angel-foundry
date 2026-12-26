@@ -308,6 +308,61 @@
         c.beginPath(); c.moveTo(M, gy); c.lineTo(M + PW, gy); c.stroke();
       }
 
+      // 地形障碍「圣域岩柱」:成块岩柱(不可建造 / 不可通行),按块整体绘制
+      for (const cl of world.obstacleClusters) {
+        let x0 = px(cl[0].x), y0 = py(cl[0].y), x1 = x0, y1 = y0;
+        for (const cell of cl) {
+          x0 = Math.min(x0, px(cell.x));
+          y0 = Math.min(y0, py(cell.y));
+          x1 = Math.max(x1, px(cell.x + 1));
+          y1 = Math.max(y1, py(cell.y + 1));
+        }
+        // 岩柱底块 + 紫色光晕描边
+        c.save();
+        c.shadowColor = '#9a7dff';
+        c.shadowBlur = 14;
+        rr(c, x0 + 1.5, y0 + 1.5, x1 - x0 - 3, y1 - y0 - 3, 9);
+        const og = c.createLinearGradient(0, y0, 0, y1);
+        og.addColorStop(0, '#3b3062');
+        og.addColorStop(0.5, '#241d46');
+        og.addColorStop(1, '#120e2a');
+        c.fillStyle = og;
+        c.fill();
+        c.restore();
+        // 描边 + 裂纹 + 岩晶
+        c.save();
+        c.strokeStyle = 'rgba(190,160,255,0.55)';
+        c.lineWidth = 2;
+        rr(c, x0 + 1.5, y0 + 1.5, x1 - x0 - 3, y1 - y0 - 3, 9);
+        c.stroke();
+        const w = x1 - x0, h = y1 - y0;
+        c.strokeStyle = 'rgba(16,10,38,0.9)';
+        c.lineWidth = 2;
+        c.beginPath();
+        c.moveTo(x0 + w * 0.28, y0 + 6);
+        c.lineTo(x0 + w * 0.42, y0 + h * 0.55);
+        c.lineTo(x0 + w * 0.3, y1 - 6);
+        c.stroke();
+        c.beginPath();
+        c.moveTo(x0 + w * 0.72, y0 + 6);
+        c.lineTo(x0 + w * 0.6, y0 + h * 0.5);
+        c.lineTo(x0 + w * 0.78, y1 - 6);
+        c.stroke();
+        for (let i = 0; i < 4; i++) {
+          const gx = x0 + 10 + hash01(cl[0].x, cl[0].y, i + 60) * Math.max(4, w - 20);
+          const gy = y0 + 10 + hash01(cl[0].x, cl[0].y, i + 70) * Math.max(4, h - 20);
+          c.fillStyle = 'rgba(206,178,255,0.85)';
+          c.beginPath();
+          c.moveTo(gx, gy - 4.2);
+          c.lineTo(gx + 3.2, gy);
+          c.lineTo(gx, gy + 4.2);
+          c.lineTo(gx - 3.2, gy);
+          c.closePath();
+          c.fill();
+        }
+        c.restore();
+      }
+
       // 矿点
       for (let y = 0; y < CFG.ROWS; y++) {
         for (let x = 0; x < CFG.COLS; x++) {
@@ -452,13 +507,15 @@
       drawCore(ctx, sim, now);
 
       const buildings = Array.from(this.world.buildings.values());
-      for (const b of buildings) if (b.type === 'belt') drawBelt(ctx, b, t, this.world);
-      for (const b of buildings) if (b.type === 'belt') drawBeltItems(ctx, b, this.world);
+      for (const b of buildings) if (b.type === 'belt' || b.type === 'tunnel') drawBelt(ctx, b, t, this.world);
+      for (const b of buildings) if (b.type === 'belt' || b.type === 'tunnel') drawBeltItems(ctx, b, this.world);
       this.updateFx(dt, buildings);
-      for (const b of buildings) if (b.type !== 'belt') drawDevice(ctx, b, t);
+      for (const b of buildings) if (b.type !== 'belt' && b.type !== 'tunnel') drawDevice(ctx, b, t);
+      drawTunnelLinks(ctx, this.world, buildings, t);
       ctx.restore();
 
       drawHighlights(ctx, this.world, view, now);
+      drawBlockedMarks(ctx, view, now);
       drawGhost(ctx, view, now);
 
       for (const e of sim.enemies) drawEnemy(ctx, e, now);
@@ -891,6 +948,11 @@
   }
 
   function drawBelt(ctx, b, t, world) {
+    // 地下隧道入口 / 出口
+    if (b.type === 'tunnel') {
+      drawTunnelTile(ctx, b, t, world);
+      return;
+    }
     // 转弯格:绘制圆弧转角传送带
     const corner = getBeltCorner(b, world);
     if (corner) {
@@ -968,7 +1030,7 @@
   function drawBeltItems(ctx, b, world) {
     const d = DIRS[b.dir];
     // 转弯格:物品沿圆弧路径移动(入口边中点 → 出口边中点,与前后直线传送带无缝衔接)
-    const corner = getBeltCorner(b, world);
+    const corner = (b.type === 'belt') ? getBeltCorner(b, world) : null;
     if (corner) {
       const g = cornerGeom(b, corner);
       for (const it of b.items) {
@@ -982,6 +1044,173 @@
       const wx = b.x + 0.5 + d.x * (it.pos - 0.5);
       const wy = b.y + 0.5 + d.y * (it.pos - 0.5);
       drawItem(ctx, it.id, px(wx), py(wy), 12);
+    }
+  }
+
+  // ============ 地下隧道(入口 / 出口两格,中间格不占用;半透明虚线表示地下连接) ============
+  function findTunnelExitR(world, ent) {
+    if (!ent || ent.type !== 'tunnel' || ent.role !== 'in') return null;
+    const d = DIRS[ent.dir];
+    const maxSpan = (CFG.DEVICES.tunnel && CFG.DEVICES.tunnel.maxSpan) || 8;
+    for (let step = 2; step <= maxSpan; step++) {
+      const x = ent.x + d.x * step, y = ent.y + d.y * step;
+      if (!world.inBounds(x, y)) break;
+      const b = world.getBuilding(x, y);
+      if (b && b.type === 'tunnel' && b.role === 'out' && b.dir === ent.dir) return b;
+    }
+    return null;
+  }
+
+  function drawTunnelTile(ctx, b, t, world) {
+    const cx = px(b.x + 0.5);
+    const cy = py(b.y + 0.5);
+    const ang = Math.atan2(DIRS[b.dir].y, DIRS[b.dir].x);
+    const isIn = b.role !== 'out';
+    const paired = isIn ? !!findTunnelExitR(world, b) : true;
+    const col = '#b58cff';
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
+    // 玻璃底座
+    rr(ctx, -T / 2 + 3, -T / 2 + 3, T - 6, T - 6, 8);
+    const g = ctx.createLinearGradient(0, -T / 2, 0, T / 2);
+    g.addColorStop(0, '#241c4a');
+    g.addColorStop(1, '#0b0820');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = (isIn && !paired) ? 'rgba(255,190,90,0.85)' : 'rgba(181,140,255,0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // 洞口(拱门):入口在前方,出口在后方
+    const hx = isIn ? 8 : -8;
+    ctx.save();
+    ctx.fillStyle = '#05030f';
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.ellipse(hx, 0, 7.5, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    // 洞口栅栏
+    ctx.strokeStyle = 'rgba(181,140,255,0.55)';
+    ctx.lineWidth = 1.4;
+    for (let k = -1; k <= 1; k++) {
+      ctx.beginPath();
+      ctx.moveTo(hx + k * 3.6, -9);
+      ctx.lineTo(hx + k * 3.6, 9);
+      ctx.stroke();
+    }
+    // 流动箭头:入口从后向前进入洞口;出口从洞口向前送出
+    const dist = t * b.speed * T;
+    const gap = 11;
+    const off = dist % gap;
+    const from = isIn ? -T / 2 - 2 : hx;
+    const to = isIn ? hx - 8 : T / 2 + 2;
+    ctx.strokeStyle = (isIn && !paired) ? '#ffbe5a' : col;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = (isIn && !paired) ? '#ffbe5a' : col;
+    ctx.shadowBlur = 5;
+    for (let s = from + off; s <= to; s += gap) {
+      const x = Math.max(from, Math.min(to, s));
+      ctx.beginPath();
+      ctx.moveTo(x - 3.5, -6.5);
+      ctx.lineTo(x + 2.5, 0);
+      ctx.lineTo(x - 3.5, 6.5);
+      ctx.stroke();
+    }
+    // 流光点
+    const span = Math.max(1, to - from);
+    const lp = from + ((dist * 1.6) % span);
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(Math.min(to, lp), 0, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // 未配对的入口:琥珀色虚线框提醒(需要放出口)
+    if (isIn && !paired) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,190,90,0.9)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      rr(ctx, px(b.x) + 2.5, py(b.y) + 2.5, T - 5, T - 5, 9);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // 入口 → 出口之间的半透明虚线(中间格不被占用,可放别的传送带/建筑从上方跨线)
+  function drawTunnelLinks(ctx, world, buildings, t) {
+    for (const b of buildings) {
+      if (b.type !== 'tunnel' || b.role !== 'in') continue;
+      const ex = findTunnelExitR(world, b);
+      if (!ex) continue;
+      const x1 = px(b.x + 0.5), y1 = py(b.y + 0.5);
+      const x2 = px(ex.x + 0.5), y2 = py(ex.y + 0.5);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(201,166,255,0.45)';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.setLineDash([7, 8]);
+      ctx.lineDashOffset = -(t * 26) % 15;   // 流动虚线,指示传送方向
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // 沿虚线移动的小光点
+      const total = Math.hypot(x2 - x1, y2 - y1);
+      if (total > 1) {
+        const frac = ((t * b.speed * T) % total) / total;
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = '#e8dcff';
+        ctx.shadowColor = '#b58cff';
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(x1 + (x2 - x1) * frac, y1 + (y2 - y1) * frac, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  // 拖拽铺设时被阻挡的格子:红色 ✕ 标记(短暂显示后淡出)
+  function drawBlockedMarks(ctx, view, now) {
+    const marks = view.blockedMarks;
+    if (!marks || !marks.length) return;
+    for (const m of marks) {
+      const remain = m.until - now;
+      if (remain <= 0) continue;
+      const a = Math.min(1, remain / 0.4);
+      ctx.save();
+      ctx.translate(px(m.x + 0.5), py(m.y + 0.5));
+      ctx.globalAlpha = 0.55 + 0.35 * a;
+      rr(ctx, -T / 2 + 3, -T / 2 + 3, T - 6, T - 6, 9);
+      ctx.fillStyle = 'rgba(255,70,90,0.20)';
+      ctx.fill();
+      ctx.strokeStyle = '#ff4d5e';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 3.2;
+      ctx.shadowColor = '#ff4d5e';
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(-8, -8);
+      ctx.lineTo(8, 8);
+      ctx.moveTo(8, -8);
+      ctx.lineTo(-8, 8);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -1712,6 +1941,15 @@
       rr(ctx, px(CFG.CORE.col) - 1, py(CFG.CORE.row) - 1, CFG.CORE.w * T + 2, CFG.CORE.h * T + 2, 13);
       ctx.stroke();
     }
+    // 地下隧道:待配对的入口高亮(紫色脉冲框)
+    if (view.pendingTunnel) {
+      ctx.strokeStyle = 'rgba(201,166,255,' + pulse.toFixed(3) + ')';
+      ctx.lineWidth = 3;
+      ctx.shadowColor = '#b58cff';
+      ctx.shadowBlur = 10;
+      rr(ctx, px(view.pendingTunnel.x) + 2, py(view.pendingTunnel.y) + 2, T - 4, T - 4, 9);
+      ctx.stroke();
+    }
     if (!view.tool && view.hover) {
       ctx.strokeStyle = 'rgba(200,220,255,0.55)';
       ctx.lineWidth = 2;
@@ -1754,6 +1992,21 @@
     }
     const ok = view.canPlace;
     const col = ok ? '#6dffb0' : '#ff5d6e';
+    const gdir = (view.previewDir != null) ? view.previewDir : view.dir;
+    // 地下隧道:已放好入口时,从入口到光标画一条预览虚线(绿色=出口位置有效,红色=无效)
+    if (view.tool === 'tunnel' && view.pendingTunnel) {
+      const pt = view.pendingTunnel;
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 6]);
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(px(pt.x + 0.5), py(pt.y + 0.5));
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.save();
     ctx.translate(cx, cy);
     ctx.globalAlpha = 0.92;
@@ -1766,8 +2019,8 @@
     ctx.stroke();
     ctx.setLineDash([]);
     drawIcon(ctx, view.tool, 0, 0, 30, col, { glow: 6, cut: 'rgba(6,8,22,0.9)' });
-    // 方向箭头
-    ctx.rotate(Math.atan2(DIRS[view.dir].y, DIRS[view.dir].x));
+    // 方向箭头(拖拽铺传送带时跟随拖动路径方向)
+    ctx.rotate(Math.atan2(DIRS[gdir].y, DIRS[gdir].x));
     ctx.fillStyle = col;
     ctx.shadowColor = col;
     ctx.shadowBlur = 6;
