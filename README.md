@@ -97,50 +97,16 @@
 - 粒子与发光:天使光环呼吸光与光尘、圣光熔炉余烬、铸造成品闪光与扩散环、敌方坦克/战斗机/轰炸机为深色剪影。
 - 顶部 HUD 与右侧面板为深色半透明玻璃卡片;标题使用哥特/衬线回退字体,正文为无衬线。
 
-## 图片素材(assets/)与生成脚本
-
-游戏优先使用 `assets/` 下的真实图片素材绘制,由 `tools/gen-assets.mjs` 通过免费的 Pollinations 图片接口生成(无需 API Key):
-
-```bash
-node tools/gen-assets.mjs
-```
-
-- 已存在的文件不会覆盖;失败自动重试 3 次,间隔 2000ms;结束时打印成功 / 跳过 / 失败清单。
-- 接口可能返回 PNG 或 JPEG 字节流,统一保存为 `assets/<name>.png`,浏览器按内容自动识别。
-- 图片底部的接口水印条在绘制时被裁掉(仅裁剪显示,不改动文件)。
-
-| 素材文件 | 对应游戏元素 |
-|---|---|
-| `building_quarry.png` | 采料机 |
-| `building_furnace.png` | 圣光熔炉 |
-| `building_wing.png` | 铸翼机 |
-| `building_eye.png` | 多眼灌注机 |
-| `building_altar.png` | 祭骨台 |
-| `building_armor.png` | 装甲锻造台 |
-| `building_rune.png` | 符文压印机 |
-| `angel_guardian.png` | T2 守卫天使 |
-| `angel_seraph.png` | T3 独眼炽天使 |
-| `angel_multieye.png` | T4 多眼炽天使 |
-| `enemy_tank.png` | 坦克 |
-| `enemy_plane.png` | P-51 战斗机 / 轰炸机 |
-| `enemy_infantry.png` | 步兵 |
-| `background.png` | 云海天空背景 |
-
-渲染层(`js/render.js`)会优先 `drawImage` 绘制这些素材;**文件缺失或加载失败时自动回退**到原有的代码绘制(SVG 轮廓图标 / 代码造型)。没有对应素材的元素(传送带、铸造台、T1 侍天使、T5 梅塔特隆型、防空炮、雷达站、探照灯、工坊核心、矿点等)继续使用代码绘制。
-
 ## 文件结构
 
 ```
 index.html        页面结构与 HUD / 侧边栏
 styles.css        界面样式(深色半透明面板、哥特/衬线标题字体)
-assets/           图片素材(favicon.svg 与 Pollinations 生成的 PNG 素材)
-tools/
-  gen-assets.mjs  素材下载脚本(Pollinations 免费接口,失败重试 3 次)
 js/config.js      数据表:原料、配方、设备、天使、敌人、波次、神学纯度
 js/world.js       网格世界、地图与矿点生成、建筑增删
 js/simulation.js  生产、传送带、战斗、波次与纯度/残次逻辑
-js/icons.js       建筑 SVG 轮廓图标路径与配色(素材缺失时的回退图形)
-js/render.js      Canvas 2D 渲染(素材图优先 + 代码回退:星空云海、平台、建筑、天使、敌人、特效)
+js/icons.js       建筑 SVG 轮廓图标路径与配色
+js/render.js      Canvas 2D 渲染(星空云海、平台、图标建筑、天使各阶造型、剪影敌人、粒子特效)
 js/main.js        主循环、输入处理、UI 绑定、#demo / #demo2 演示模式
 ```
 
