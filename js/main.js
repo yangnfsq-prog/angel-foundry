@@ -1727,9 +1727,9 @@
       }
     };
     feed(19, 8, [['lightDust', 2], ['goldenTear', 1], ['lightDust', 2], ['goldenTear', 1]]);
-    feed(19, 10, [['cloudCotton', 3], ['lightDust', 2], ['cloudCotton', 3], ['lightDust', 2]]);
-    feed(18, 9, [['cloudCotton', 2], ['holyOil', 1], ['cloudCotton', 2], ['holyOil', 1]]);
-    feed(20, 9, [['priestBone', 2], ['sinAsh', 1], ['priestBone', 2], ['sinAsh', 1]]);
+    feed(19, 10, [['cloudCotton', 2], ['lightDust', 1], ['cloudCotton', 2], ['lightDust', 1]]);
+    feed(18, 9, [['cloudCotton', 2], ['cloudCotton', 2]]);
+    feed(20, 9, [['priestBone', 2], ['priestBone', 2]]);
     // 传送带上摆一些物品
     const b14 = w.getBuilding(14, 9);
     const b15 = w.getBuilding(15, 9);
@@ -1807,21 +1807,21 @@
         for (let i = 0; i < n; i++) sim.machineAccept(b, id);
       }
     };
-    feed(17, 8, [['lightDust', 2], ['holyBlood', 2], ['soulCore', 1]]);
-    feed(16, 9, [['skeleton', 1], ['goldenTear', 2], ['holyOil', 1]]);
-    feed(18, 9, [['sinAsh', 2], ['communionBread', 1], ['halo', 1]]);
-    feed(17, 10, [['lightDust', 3], ['goldenTear', 2]]);
-    feed(15, 9, [['wings', 2], ['holyOil', 1], ['lightDust', 1]]);
-    feed(17, 9, [['greaterWings', 3], ['holyArmor', 2], ['seraphEye', 2], ['rune', 2], ['radiance', 2], ['geoCore', 1]]);
+    feed(17, 8, [['lightDust', 1], ['soulCore', 1], ['lightDust', 1], ['soulCore', 1]]);
+    feed(16, 9, [['priestBone', 2], ['goldenTear', 1], ['priestBone', 2], ['goldenTear', 1]]);
+    feed(18, 9, [['sinAsh', 2], ['communionBread', 1], ['sinAsh', 2], ['communionBread', 1]]);
+    feed(17, 10, [['lightDust', 2], ['goldenTear', 1], ['lightDust', 2], ['goldenTear', 1]]);
+    feed(15, 9, [['cloudCotton', 2], ['holyOil', 2], ['cloudCotton', 2], ['holyOil', 2]]);
+    feed(17, 9, [['greaterWings', 2], ['holyArmor', 2], ['seraphEye', 2], ['rune', 1], ['radiance', 1], ['geoCore', 1]]);
     // 各阶天使 + 两名残次品
-    sim.spawnAngel('angel_t1', 25.5, 3.5);
-    sim.spawnAngel('angel_t2', 26.0, 6.5);
-    sim.spawnAngel('angel_t3', 26.5, 9.5);
-    sim.spawnAngel('angel_t4', 27.0, 12.0);
-    sim.spawnAngel('angel_t5', 27.5, 15.0);
-    sim.spawnAngel('angel_t1', 24.0, 4.8, true);
-    sim.spawnAngel('angel_t3', 24.5, 13.5, true);
-    // 全部敌人
+    sim.spawnAngel('angel_t1', 30.5, 4.0);
+    sim.spawnAngel('angel_t2', 31.0, 7.5);
+    sim.spawnAngel('angel_t3', 31.5, 10.5);
+    sim.spawnAngel('angel_t4', 32.0, 13.0);
+    sim.spawnAngel('angel_t5', 32.5, 16.5);
+    sim.spawnAngel('angel_t1', 29.0, 5.5, true);
+    sim.spawnAngel('angel_t3', 29.5, 15.0, true);
+    // 全部敌人(44×24 地图右侧)
     sim.wave = 1;
     sim.phase = 'prep';
     sim.prepTimer = 30;
@@ -1831,13 +1831,13 @@
       e.x = x;
       if (!e.def.flying) { e.y = lane + 0.5; e.laneY = e.y; }
     };
-    place('infantry', 30.2, 2);
-    place('tank', 30.0, 5);
-    place('aaGun', 30.8, 11);
-    place('searchlight', 29.6, 14);
-    place('radar', 30.6, 8);
-    place('p51', 29.8, 4);
-    place('bomber', 30.4, 13);
+    place('infantry', 38.2, 4);
+    place('tank', 37.6, 8);
+    place('aaGun', 39.8, 14);
+    place('searchlight', 37.4, 16);
+    place('radar', 39.4, 10);
+    place('p51', 38.0, 6);
+    place('bomber', 38.6, 18);
   }
 
   // ---------- 启动 ----------

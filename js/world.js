@@ -16,27 +16,38 @@
     };
   }
 
-  // 矿点分布:八种原料全部出现在左半场与中部,方便建厂;另有两处补充矿点
+  // 矿点分布(44×24 地图,矿物更零散):8 种原料各 2 处、共 16 处小矿点(半径 1.3~1.5)
+  // 全部位于最外 2 圈空地以内、避开核心与敌人行进通道行,左半场每种原料至少一处方便起步
   const PATCHES = [
-    { type: 'holyBlood',      x: 3,  y: 3,  r: 1.9 },
-    { type: 'lightDust',      x: 9,  y: 2,  r: 2.0 },
-    { type: 'priestBone',     x: 14, y: 3,  r: 1.9 },
-    { type: 'communionBread', x: 19, y: 4,  r: 1.9 },
-    { type: 'cloudCotton',    x: 3,  y: 14, r: 1.9 },
-    { type: 'goldenTear',     x: 9,  y: 15, r: 2.0 },
-    { type: 'holyOil',        x: 14, y: 14, r: 1.9 },
-    { type: 'sinAsh',         x: 19, y: 13, r: 1.9 },
-    { type: 'lightDust',      x: 24, y: 2,  r: 1.5 },
-    { type: 'cloudCotton',    x: 24, y: 15, r: 1.5 },
+    // 近处(左侧 / 中部):每种原料各一处
+    { type: 'holyBlood',      x: 8,  y: 5,  r: 1.5 },
+    { type: 'lightDust',      x: 14, y: 5,  r: 1.5 },
+    { type: 'priestBone',     x: 20, y: 6,  r: 1.5 },
+    { type: 'communionBread', x: 26, y: 6,  r: 1.4 },
+    { type: 'cloudCotton',    x: 8,  y: 18, r: 1.5 },
+    { type: 'goldenTear',     x: 14, y: 18, r: 1.5 },
+    { type: 'holyOil',        x: 20, y: 18, r: 1.5 },
+    { type: 'sinAsh',         x: 26, y: 18, r: 1.5 },
+    // 零散补充矿点:分散在地图中右部
+    { type: 'cloudCotton',    x: 32, y: 6,  r: 1.3 },
+    { type: 'holyBlood',      x: 31, y: 18, r: 1.3 },
+    { type: 'goldenTear',     x: 17, y: 14, r: 1.3 },
+    { type: 'lightDust',      x: 28, y: 14, r: 1.3 },
+    { type: 'priestBone',     x: 36, y: 9,  r: 1.3 },
+    { type: 'holyOil',        x: 36, y: 14, r: 1.3 },
+    { type: 'communionBread', x: 39, y: 19, r: 1.3 },
+    { type: 'sinAsh',         x: 33, y: 10, r: 1.3 },
   ];
 
   // 障碍物「圣域岩柱」:集中成块的 2×2 方块(单块 4 格,避免单格散落障碍)
-  // 位置约束:全部位于右侧、避开左侧开局区(cols 0~24 无任何障碍)、避开矿点、避开敌人行进通道行、避开右侧刷新区(cols >= 30)
+  // 位置约束:全部位于中右部内部区域;最外 2 圈保留为空地(外围多加空地);
+  //           避开左侧开局区(cols 0~26 无任何障碍)、避开矿点、避开敌人行进通道行与右侧刷新区
   const OBSTACLE_CLUSTERS = [
-    { x: 26, y: 1,  w: 2, h: 2 },   // 右上
-    { x: 26, y: 7,  w: 2, h: 2 },   // 右中
-    { x: 25, y: 10, w: 2, h: 2 },   // 右中下
-    { x: 26, y: 13, w: 2, h: 2 },   // 右下
+    { x: 30, y: 2,  w: 2, h: 2 },
+    { x: 35, y: 5,  w: 2, h: 2 },
+    { x: 27, y: 9,  w: 2, h: 2 },
+    { x: 33, y: 13, w: 2, h: 2 },
+    { x: 36, y: 17, w: 2, h: 2 },
   ];
 
   const MAP_MAX_ATTEMPTS = 24;   // 连通性校验失败时最多重生成次数
@@ -150,6 +161,7 @@
     }
 
     // 生成成块障碍:只放置完整的 2×2 岩柱块(任何一格与矿点/核心/通道行/边界冲突则整块放弃,绝不产生单格散落障碍)
+    // 同时保证最外 2 圈(外围空地)完全无障碍
     generateObstacles() {
       for (const cl of OBSTACLE_CLUSTERS) {
         const cells = [];
@@ -159,6 +171,7 @@
             const x = cl.x + dx;
             const y = cl.y + dy;
             if (!this.inBounds(x, y) || this.isCore(x, y) || this.resources[y][x]) { valid = false; break; }
+            if (x < 2 || y < 2 || x >= this.cols - 2 || y >= this.rows - 2) { valid = false; break; } // 外围 2 圈留空
             if (x >= this.cols - 3) { valid = false; break; }        // 不占敌人刷新区
             if (CFG.LANES.indexOf(y) !== -1) { valid = false; break; } // 不占敌人行进通道行
             cells.push({ x: x, y: y });

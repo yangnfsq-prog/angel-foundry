@@ -4,8 +4,8 @@
   'use strict';
 
   const TILE = 48;          // 每格像素
-  const COLS = 32;          // 网格列数
-  const ROWS = 18;          // 网格行数
+  const COLS = 44;          // 网格列数(扩大地图:32 → 44)
+  const ROWS = 24;          // 网格行数(扩大地图:18 → 24)
   const MARGIN = 32;        // 画布四周留出的云海边距(像素)
 
   // 四方方向:右、下、左、上(设备与传送带的朝向;对设备而言箭头方向就是输出口)
@@ -30,22 +30,22 @@
 
   // 中间件:第一阶段 4 种 + 第二阶段 5 种进阶材料
   const PARTS = {
-    skeleton:     { name: '骨架',   color: '#f3ecda', dark: '#9a9078', glyph: '架', desc: '以祭司骨与罪灰压铸的圣骸' },
-    wings:        { name: '羽翼',   color: '#ffffff', dark: '#9bb8d8', glyph: '翼', desc: '以云棉与圣油织成的六翼雏形' },
+    skeleton:     { name: '骨架',   color: '#f3ecda', dark: '#9a9078', glyph: '架', desc: '由祭司骨直接压铸的圣骸' },
+    wings:        { name: '羽翼',   color: '#ffffff', dark: '#9bb8d8', glyph: '翼', desc: '由云棉织成的六翼雏形' },
     halo:         { name: '光环',   color: '#ffd84a', dark: '#a67a12', glyph: '环', desc: '圣光尘与黄金泪熔铸的金环' },
     soulCore:     { name: '灵魂核', color: '#6fe8ff', dark: '#1f8fa8', glyph: '核', desc: '圣血与圣餐面包凝成的核心' },
     // ---- 第二阶段 ----
-    greaterWings: { name: '炽翼',   color: '#fff3d0', dark: '#c08a3a', glyph: '炽', desc: '以羽翼、圣油与圣光尘重织的六翼,边缘燃着圣火' },
+    greaterWings: { name: '炽翼',   color: '#fff3d0', dark: '#c08a3a', glyph: '炽', desc: '云棉与圣油直接重织的六翼,边缘燃着圣火' },
     seraphEye:    { name: '炽眼',   color: '#ff8a4a', dark: '#8a2d10', glyph: '眼', desc: '灌注了灵魂核的炽天使之眼' },
-    holyArmor:    { name: '圣甲',   color: '#ffe08a', dark: '#9a7420', glyph: '甲', desc: '以骨架与黄金泪锻成的圣铠' },
-    rune:         { name: '圣印',   color: '#7ef0ff', dark: '#1a7a8c', glyph: '印', desc: '罪灰、圣餐与光环压印成的符文' },
+    holyArmor:    { name: '圣甲',   color: '#ffe08a', dark: '#9a7420', glyph: '甲', desc: '以祭司骨与黄金泪锻成的圣铠' },
+    rune:         { name: '圣印',   color: '#7ef0ff', dark: '#1a7a8c', glyph: '印', desc: '罪灰与圣餐面包压印成的符文' },
     radiance:     { name: '圣辉',   color: '#fff2b0', dark: '#b08a22', glyph: '辉', desc: '圣光尘与黄金泪凝结的浓缩圣辉' },
-    // ---- 核心配件(每个 T1~T5 天使在铸造台铸造时消耗对应核心 ×1,全部用现有原料与现有设备制作) ----
-    featherCore:   { name: '羽核',   color: '#d8f0ff', dark: '#5f8fb8', glyph: '羽', desc: '云棉×3 + 圣光尘×2,在铸翼机纺成的羽核(T1 侍天使的核心配件)' },
-    boneCore:      { name: '骨核',   color: '#f2e6c8', dark: '#8a7a4e', glyph: '骸', desc: '羽核 + 祭司骨×3 + 圣血×2,在祭骨台(骨匠台)压成的骨核(T2 守卫天使的核心配件)' },
-    pupilCore:     { name: '瞳核',   color: '#ff9a5c', dark: '#93350f', glyph: '瞳', desc: '骨核 + 黄金泪×2 + 圣光尘×2,在多眼灌注机凝成的竖瞳核心(T3 独眼炽天使的核心配件)' },
-    myriadEyeCore: { name: '万瞳核', color: '#e08cff', dark: '#6a2a8a', glyph: '万', desc: '瞳核 + 圣油×3 + 圣餐面包×3,在多眼灌注机灌注的万眼核心(T4 多眼炽天使的核心配件)' },
-    geoCore:       { name: '几何核', color: '#ffd257', dark: '#8a6410', glyph: '几', desc: '万瞳核×2 + 圣光尘×3 + 罪灰×4 + 黄金泪×2,在符文压印机压成的几何核心(T5 梅塔特隆型的核心配件)' },
+    // ---- 核心配件(每个 T1~T5 天使在铸造台铸造时消耗对应核心 ×1;简化后全部直接由现有原料制作,不再链式依赖) ----
+    featherCore:   { name: '羽核',   color: '#d8f0ff', dark: '#5f8fb8', glyph: '羽', desc: '云棉×2 + 圣光尘×1,在铸翼机纺成的羽核(T1 侍天使的核心配件)' },
+    boneCore:      { name: '骨核',   color: '#f2e6c8', dark: '#8a7a4e', glyph: '骸', desc: '祭司骨×2 + 圣血×1,在祭骨台(骨匠台)压成的骨核(T2 守卫天使的核心配件)' },
+    pupilCore:     { name: '瞳核',   color: '#ff9a5c', dark: '#93350f', glyph: '瞳', desc: '黄金泪×2 + 圣光尘×1,在多眼灌注机凝成的竖瞳核心(T3 独眼炽天使的核心配件)' },
+    myriadEyeCore: { name: '万瞳核', color: '#e08cff', dark: '#6a2a8a', glyph: '万', desc: '圣油×2 + 圣餐面包×1,在多眼灌注机灌注的万眼核心(T4 多眼炽天使的核心配件)' },
+    geoCore:       { name: '几何核', color: '#ffd257', dark: '#8a6410', glyph: '几', desc: '罪灰×2 + 黄金泪×1,在符文压印机压成的几何核心(T5 梅塔特隆型的核心配件)' },
   };
 
   // 全部可在传送带上运输的物品(原料 + 中间件)
@@ -57,33 +57,32 @@
   // 数据格式:inputs = { 物品: 数量 };output = { type:'item'|'unit', id, count };time = 秒
   // purityCost:铸造单位时消耗的神学纯度(第二阶段)
   const RECIPES = {
-    // ---- 第一阶段:基础中间件 ----
+    // ---- 第一阶段:基础中间件(简化:最多 2 种原料,去掉多余辅料) ----
     halo:           { name: '光环',       device: 'furnace',     inputs: { lightDust: 2, goldenTear: 1 },                 output: { type: 'item', id: 'halo', count: 1 },           time: 2.4 },
     soulCore:       { name: '灵魂核',     device: 'furnace',     inputs: { holyBlood: 2, communionBread: 1 },             output: { type: 'item', id: 'soulCore', count: 1 },       time: 2.6 },
-    wings:          { name: '羽翼',       device: 'wingMachine', inputs: { cloudCotton: 2, holyOil: 1 },                  output: { type: 'item', id: 'wings', count: 1 },          time: 2.4 },
-    skeleton:       { name: '骨架',       device: 'boneAltar',   inputs: { priestBone: 2, sinAsh: 1 },                    output: { type: 'item', id: 'skeleton', count: 1 },       time: 2.4 },
-    // ---- 第二阶段:进阶中间件 ----
-    radiance:       { name: '圣辉',       device: 'furnace',     inputs: { lightDust: 3, goldenTear: 2 },                 output: { type: 'item', id: 'radiance', count: 1 },       time: 3.0 },
-    greaterWings:   { name: '炽翼',       device: 'wingMachine', inputs: { wings: 2, holyOil: 1, lightDust: 1 },          output: { type: 'item', id: 'greaterWings', count: 1 },   time: 3.2 },
-    seraphEye:      { name: '炽眼',       device: 'eyeInfuser',  inputs: { lightDust: 2, holyBlood: 2, soulCore: 1 },     output: { type: 'item', id: 'seraphEye', count: 1 },      time: 3.2 },
-    holyArmor:      { name: '圣甲',       device: 'armorForge',  inputs: { skeleton: 1, goldenTear: 2, holyOil: 1 },      output: { type: 'item', id: 'holyArmor', count: 1 },      time: 3.4 },
-    rune:           { name: '圣印',       device: 'runePress',   inputs: { sinAsh: 2, communionBread: 1, halo: 1 },       output: { type: 'item', id: 'rune', count: 1 },           time: 3.2 },
-    // ---- 核心配件:T1 ~ T5 天使各需 1 个对应核心(全部使用现有原料 + 现有设备) ----
+    wings:          { name: '羽翼',       device: 'wingMachine', inputs: { cloudCotton: 2 },                              output: { type: 'item', id: 'wings', count: 1 },          time: 2.2 },
+    skeleton:       { name: '骨架',       device: 'boneAltar',   inputs: { priestBone: 2 },                               output: { type: 'item', id: 'skeleton', count: 1 },       time: 2.2 },
+    // ---- 第二阶段:进阶中间件(简化:直接由原料制作,不再依赖其他中间件) ----
+    radiance:       { name: '圣辉',       device: 'furnace',     inputs: { lightDust: 2, goldenTear: 1 },                 output: { type: 'item', id: 'radiance', count: 1 },       time: 3.0 },
+    greaterWings:   { name: '炽翼',       device: 'wingMachine', inputs: { cloudCotton: 2, holyOil: 2 },                  output: { type: 'item', id: 'greaterWings', count: 1 },   time: 3.0 },
+    seraphEye:      { name: '炽眼',       device: 'eyeInfuser',  inputs: { lightDust: 1, soulCore: 1 },                   output: { type: 'item', id: 'seraphEye', count: 1 },      time: 3.0 },
+    holyArmor:      { name: '圣甲',       device: 'armorForge',  inputs: { priestBone: 2, goldenTear: 1 },                output: { type: 'item', id: 'holyArmor', count: 1 },      time: 3.0 },
+    rune:           { name: '圣印',       device: 'runePress',   inputs: { sinAsh: 2, communionBread: 1 },                output: { type: 'item', id: 'rune', count: 1 },           time: 3.0 },
+    // ---- 核心配件:T1 ~ T5 天使各需 1 个对应核心(简化:全部直接由现有原料 + 现有设备制作,不再链式依赖) ----
     // 说明:需求中的「号角矿→黄金泪」「天界水银→圣光尘」「旧约纸浆→圣餐面包」「骨匠台→祭骨台」,
     //       均映射为游戏内已有的原料与设备,不新增任何原料 / 设备 / 矿点。
-    featherCore:    { name: '羽核',       device: 'wingMachine', inputs: { cloudCotton: 3, lightDust: 2 },                                   output: { type: 'item', id: 'featherCore', count: 1 },   time: 2.8 },
-    boneCore:       { name: '骨核',       device: 'boneAltar',   inputs: { featherCore: 1, priestBone: 3, holyBlood: 2 },                   output: { type: 'item', id: 'boneCore', count: 1 },      time: 3.0 },
-    pupilCore:      { name: '瞳核',       device: 'eyeInfuser',  inputs: { boneCore: 1, goldenTear: 2, lightDust: 2 },                      output: { type: 'item', id: 'pupilCore', count: 1 },     time: 3.4 },
-    myriadEyeCore:  { name: '万瞳核',     device: 'eyeInfuser',  inputs: { pupilCore: 1, holyOil: 3, communionBread: 3 },                   output: { type: 'item', id: 'myriadEyeCore', count: 1 }, time: 3.8 },
-    geoCore:        { name: '几何核',     device: 'runePress',   inputs: { myriadEyeCore: 2, lightDust: 3, sinAsh: 4, goldenTear: 2 },      output: { type: 'item', id: 'geoCore', count: 1 },       time: 4.6 },
+    featherCore:    { name: '羽核',       device: 'wingMachine', inputs: { cloudCotton: 2, lightDust: 1 },               output: { type: 'item', id: 'featherCore', count: 1 },   time: 2.4 },
+    boneCore:       { name: '骨核',       device: 'boneAltar',   inputs: { priestBone: 2, holyBlood: 1 },                 output: { type: 'item', id: 'boneCore', count: 1 },      time: 2.4 },
+    pupilCore:      { name: '瞳核',       device: 'eyeInfuser',  inputs: { goldenTear: 2, lightDust: 1 },                 output: { type: 'item', id: 'pupilCore', count: 1 },     time: 2.6 },
+    myriadEyeCore:  { name: '万瞳核',     device: 'eyeInfuser',  inputs: { holyOil: 2, communionBread: 1 },               output: { type: 'item', id: 'myriadEyeCore', count: 1 }, time: 2.8 },
+    geoCore:        { name: '几何核',     device: 'runePress',   inputs: { sinAsh: 2, goldenTear: 1 },                    output: { type: 'item', id: 'geoCore', count: 1 },       time: 3.0 },
     // ---- 最终铸造:T1 ~ T5 天使 ----
-    // 天使配方 = 原始配方 + 对应核心配件 ×1;原有的「灵魂核」属于核心类中间件,按规则升级替换为对应核心(不再额外增加第二个核心),
-    // 其余原材料(骨架 / 羽翼 / 光环 / 圣甲 / 炽翼 / 炽眼 / 圣印 / 圣辉)全部保留。
+    // 天使配方 = 原有材料(精简数量)+ 对应核心配件 ×1;灵魂核由炽眼继续使用。
     seraphT1:       { name: '侍天使',     device: 'foundry', inputs: { skeleton: 1, wings: 1, halo: 1, featherCore: 1 },                              output: { type: 'unit', id: 'angel_t1', count: 1 }, time: 4.0,  purityCost: 3 },
-    guardianT2:     { name: '守卫天使',   device: 'foundry', inputs: { skeleton: 2, holyArmor: 1, halo: 1, boneCore: 1 },                                 output: { type: 'unit', id: 'angel_t2', count: 1 }, time: 6.0,  purityCost: 5 },
+    guardianT2:     { name: '守卫天使',   device: 'foundry', inputs: { skeleton: 1, holyArmor: 1, halo: 1, boneCore: 1 },                                output: { type: 'unit', id: 'angel_t2', count: 1 }, time: 6.0,  purityCost: 5 },
     seraphT3:       { name: '独眼炽天使', device: 'foundry', inputs: { greaterWings: 1, holyArmor: 1, seraphEye: 1, pupilCore: 1 },                         output: { type: 'unit', id: 'angel_t3', count: 1 }, time: 8.0,  purityCost: 8 },
-    seraphT4:       { name: '多眼炽天使', device: 'foundry', inputs: { greaterWings: 2, holyArmor: 2, seraphEye: 3, rune: 1, myriadEyeCore: 1 },             output: { type: 'unit', id: 'angel_t4', count: 1 }, time: 10.0, purityCost: 12 },
-    metatronT5:     { name: '梅塔特隆型', device: 'foundry', inputs: { greaterWings: 3, holyArmor: 2, seraphEye: 2, rune: 2, radiance: 2, geoCore: 1 },     output: { type: 'unit', id: 'angel_t5', count: 1 }, time: 14.0, purityCost: 18 },
+    seraphT4:       { name: '多眼炽天使', device: 'foundry', inputs: { greaterWings: 1, holyArmor: 1, seraphEye: 2, rune: 1, myriadEyeCore: 1 },              output: { type: 'unit', id: 'angel_t4', count: 1 }, time: 10.0, purityCost: 12 },
+    metatronT5:     { name: '梅塔特隆型', device: 'foundry', inputs: { greaterWings: 2, holyArmor: 2, seraphEye: 2, rune: 1, radiance: 1, geoCore: 1 },      output: { type: 'unit', id: 'angel_t5', count: 1 }, time: 14.0, purityCost: 18 },
   };
 
   // 设备表
@@ -238,10 +237,10 @@
   };
 
   // 工坊核心(工厂生命):固定在左侧的 2×2 圣殿,被敌人攻破即失败
-  const CORE = { col: 4, row: 8, w: 2, h: 2, maxHp: 100 };
+  const CORE = { col: 4, row: 11, w: 2, h: 2, maxHp: 100 };
 
-  // 敌人行进通道(5 条),地面单位从右边缘刷出后沿通道向左推进
-  const LANES = [3, 6, 9, 12, 15];
+  // 敌人行进通道(5 条,适应 24 行地图),地面单位从右边缘刷出后沿通道向左推进
+  const LANES = [4, 8, 12, 16, 20];
 
   // 波次参数与敌人组成
   const WAVE = {

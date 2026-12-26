@@ -133,15 +133,17 @@
     spawnEnemy(type, laneRow) {
       const def = CFG.ENEMIES[type];
       if (!def) return null;
+      const cols = this.world.cols;
+      const rows = this.world.rows;
       let x, y, homeOff;
       if (def.flying) {
         // 飞行单位:在右边缘随机高度进入
-        y = 2.4 + Math.random() * 13.2;
-        x = 31.7;
+        y = 2.4 + Math.random() * (rows - 4.8);
+        x = cols - 0.3;
         homeOff = clamp(y - CORE_EDGE_Y, -1.6, 1.6);
       } else {
         y = laneRow + 0.5;
-        x = 31.65;
+        x = cols - 0.35;
         homeOff = (Math.random() - 0.5) * 0.5;
       }
       const e = {
@@ -159,12 +161,14 @@
     spawnAngel(type, x, y, defect) {
       const def = CFG.ANGELS[type];
       if (!def) return null;
+      const cols = this.world.cols;
+      const rows = this.world.rows;
       const u = {
         id: this.nextUnitId++, type: type, def: def,
-        x: clamp(x, 0.6, 31.2), y: clamp(y, 1.2, 16.8),
-        // 没有敌人时会飞到这个前沿位置待命
-        homeX: 23.5 + Math.random() * 2.5,
-        homeY: clamp(y + (Math.random() - 0.5) * 2.4, 1.8, 16.2),
+        x: clamp(x, 0.6, cols - 0.8), y: clamp(y, 1.2, rows - 1.2),
+        // 没有敌人时会飞到这个前沿位置待命(距右侧入口约 8~6 格)
+        homeX: cols - 8.5 + Math.random() * 2.5,
+        homeY: clamp(y + (Math.random() - 0.5) * 2.4, 1.8, rows - 1.8),
         maxHp: def.maxHp, hp: def.maxHp,
         damage: def.damage, attackInterval: def.attackInterval,
         range: def.range, speed: def.speed, radius: def.radius,
@@ -296,8 +300,8 @@
     // 产出单位(天使):落在设备箭头方向一侧;按神学纯度判定是否残次
     emitUnit(r, b) {
       const d = CFG.DIRS[b.dir];
-      const ux = clamp(b.x + 0.5 + d.x * 0.95, 0.6, 31.2);
-      const uy = clamp(b.y + 0.5 + d.y * 0.95, 1.2, 16.8);
+      const ux = clamp(b.x + 0.5 + d.x * 0.95, 0.6, this.world.cols - 0.8);
+      const uy = clamp(b.y + 0.5 + d.y * 0.95, 1.2, this.world.rows - 1.2);
       const id = r.output.id;
       const def = CFG.ANGELS[id];
       if (!def) return;
@@ -535,8 +539,8 @@
       const dist = Math.hypot(dx, dy);
       if (dist < 1e-6) return;
       const s = Math.min(step, dist);
-      u.x = clamp(u.x + dx / dist * s, 0.5, 31.2);
-      u.y = clamp(u.y + dy / dist * s, 1.0, 17.0);
+      u.x = clamp(u.x + dx / dist * s, 0.5, this.world.cols - 0.8);
+      u.y = clamp(u.y + dy / dist * s, 1.0, this.world.rows - 1.0);
     }
 
     hitEnemy(e, dmg) {
