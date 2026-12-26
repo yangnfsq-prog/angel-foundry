@@ -250,10 +250,12 @@
     const sim = state.sim;
     if (!w.inBounds(x, y) || w.isCore(x, y) || w.getBuilding(x, y)) {
       sim.notify('这里无法建造');
+      audio.fail();
       return { ok: false };
     }
     if (type === 'extractor' && !w.getResource(x, y)) {
       sim.notify('采料机只能放在矿点上');
+      audio.fail();
       return { ok: false };
     }
     const beltTier = type === 'belt'
@@ -262,11 +264,12 @@
     const cost = buildCost(type, beltTier);
     if (!sim.canAfford(cost)) {
       sim.notify('信仰配额不足(需要 ' + cost + ')');
+      audio.fail();
       return { ok: false };
     }
     sim.spend(cost);
     const b = w.createBuilding(type, x, y, dir, recipeId);
-    audio.build();
+    audio.ding();   // 放置成功:清脆「叮」
     if (type === 'belt') {
       b.tier = beltTier;
       b.speed = CFG.BELT_LEVELS[beltTier - 1].speed;
@@ -318,7 +321,6 @@
 
   // ---------- 工具选择 ----------
   function selectTool(type) {
-    audio.click();
     const v = state.view;
     v.tool = (v.tool === type) ? null : type;
     v.panMode = false;
@@ -328,6 +330,9 @@
     v.rightDrag = false;
     v.selected = null;
     v.selectedCore = false;
+    // 选择建筑工具 → 建造音(方波 180→420Hz);取消 / 拆除等 → 普通点击音
+    if (v.tool && v.tool !== 'demolish') audio.build();
+    else audio.click();
     updateBuildStates();
     refreshInfoPanel();
   }
@@ -541,6 +546,7 @@
             sim.addFloatText(x + 0.5, y - 0.1, '升级为 ' + CFG.BELT_LEVELS[v.beltTier - 1].name, '#ffe6a8');
           } else {
             sim.notify('信仰配额不足(升级需要 ' + diff + ')');
+            audio.fail();
           }
         }
         v.drag = { type: 'belt', x: x, y: y };
@@ -1165,10 +1171,12 @@
     // 用户首次点击 / 触摸 / 按键时初始化 AudioContext(浏览器的用户手势要求)
     document.addEventListener('pointerdown', () => audio.ensure(), { capture: true });
     document.addEventListener('keydown', () => audio.ensure(), { capture: true });
-    // 按钮点击 → 短促方波
+    // 按钮点击 → 短促方波(建造菜单按钮由 selectTool 触发「建造」音,不再叠加点击音)
     document.addEventListener('click', (e) => {
       const btn = e.target.closest && e.target.closest('button');
-      if (btn) audio.click();
+      if (!btn) return;
+      if (btn.classList.contains('build-btn')) return;
+      audio.click();
     });
     // 按钮悬停 → 极轻提示音(仅鼠标 / 触控笔,触屏不响)
     document.addEventListener('pointerover', (e) => {

@@ -1,15 +1,18 @@
 // js/audio.js
 // Web Audio API 合成的游戏音效(不引入任何音频文件)
 // 音效清单:
-//   click      点击/选择:短促方波
-//   build      建造:短促方波(双音)
-//   demolish   拆除:低沉方波
+//   click      点击(通用按钮):短促方波
+//   build      建造建筑(选择建筑工具):短促「咚 + 上升音」,方波 180Hz→420Hz,0.12s
+//   ding       放置成功:清脆「叮」,正弦波 880Hz,0.15s
+//   demolish   拆除:下降音 400Hz→150Hz
+//   fail       缺资源 / 放置失败:两声低音 200Hz
 //   hum        采料/生产:低频循环嗡嗡声(有设备工作时淡入,可静音)
 //   foundryDone 铸造完成:上行和弦
 //   beam       天使发射圣光:扫频
 //   kill       敌人被击毁:噪声爆裂
 //   alarm      敌方波次来袭:警报
 //   hover      按钮悬停:极轻提示音
+// 音量:均保持很小(0.1~0.15)由总音量与静音按钮统一控制
 // 说明:AudioContext 由用户首次点击/触摸/按键时创建(浏览器要求用户手势);
 //       默认开启;总音量与静音状态保存在 localStorage(AudioFX 自身负责,不影响游戏逻辑)
 (function (G) {
@@ -25,12 +28,15 @@
       this.volume = 0.7;       // 总音量 0~1
       this.hum = null;         // 生产嗡鸣声节点
       this.humTarget = 0;
-      this.lastClick = 0;
-      this.lastHover = 0;
-      this.lastBuild = 0;
-      this.lastDemolish = 0;
-      this.lastBeam = 0;
-      this.lastKill = 0;
+      // 节流时间戳初始为 -1:保证 AudioContext 刚创建(currentTime≈0)时的第一声不会被节流吞掉
+      this.lastClick = -1;
+      this.lastHover = -1;
+      this.lastBuild = -1;
+      this.lastDing = -1;
+      this.lastFail = -1;
+      this.lastDemolish = -1;
+      this.lastBeam = -1;
+      this.lastKill = -1;
       this.noiseBuf = null;
       this.loadPrefs();
     }
@@ -126,7 +132,7 @@
       osc.stop(t0 + dur + 0.03);
     }
 
-    // ---------- 点击 / 选择:短促方波 ----------
+    // ---------- 点击(通用按钮):短促方波 ----------
     click() {
       const ctx = this.ctx;
       if (!ctx || !this.enabled) return;
@@ -136,25 +142,45 @@
       this.tone(620, 0.055, { type: 'square', gain: 0.10 });
     }
 
-    // ---------- 建造:短促方波(双音上行) ----------
+    // ---------- 建造建筑:短促「咚 + 上升音」,方波 180Hz→420Hz,持续 0.12s(音量 0.13) ----------
     build() {
       const ctx = this.ctx;
       if (!ctx || !this.enabled) return;
       const now = ctx.currentTime;
       if (now - this.lastBuild < 0.09) return;
       this.lastBuild = now;
-      this.tone(392, 0.06, { type: 'square', gain: 0.12 });
-      this.tone(587.33, 0.075, { type: 'square', gain: 0.11, delay: 0.055 });
+      this.tone(180, 0.12, { type: 'square', gain: 0.13, toFreq: 420, attack: 0.006 });
     }
 
-    // ---------- 拆除:低沉方波 ----------
+    // ---------- 放置成功:清脆「叮」,正弦波 880Hz,0.15s(音量 0.13) ----------
+    ding() {
+      const ctx = this.ctx;
+      if (!ctx || !this.enabled) return;
+      const now = ctx.currentTime;
+      if (now - this.lastDing < 0.04) return;
+      this.lastDing = now;
+      this.tone(880, 0.15, { type: 'sine', gain: 0.13, attack: 0.004 });
+    }
+
+    // ---------- 拆除:下降音 400Hz→150Hz(音量 0.12) ----------
     demolish() {
       const ctx = this.ctx;
       if (!ctx || !this.enabled) return;
       const now = ctx.currentTime;
       if (now - this.lastDemolish < 0.07) return;
       this.lastDemolish = now;
-      this.tone(300, 0.09, { type: 'square', gain: 0.10, toFreq: 150 });
+      this.tone(400, 0.14, { type: 'square', gain: 0.12, toFreq: 150, attack: 0.004 });
+    }
+
+    // ---------- 缺资源 / 放置失败:两声低音 200Hz(音量 0.11) ----------
+    fail() {
+      const ctx = this.ctx;
+      if (!ctx || !this.enabled) return;
+      const now = ctx.currentTime;
+      if (now - this.lastFail < 0.15) return;
+      this.lastFail = now;
+      this.tone(200, 0.085, { type: 'square', gain: 0.11, attack: 0.005 });
+      this.tone(200, 0.085, { type: 'square', gain: 0.11, delay: 0.12, attack: 0.005 });
     }
 
     // ---------- 按钮悬停:极轻提示音 ----------
@@ -211,7 +237,7 @@
       filt.frequency.exponentialRampToValueAtTime(220, now + 0.25);
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, now);
-      g.gain.exponentialRampToValueAtTime(0.20, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.14, now + 0.008);
       g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
       src.connect(filt);
       filt.connect(g);
