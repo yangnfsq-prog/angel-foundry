@@ -67,7 +67,9 @@
     inBounds(x, y) { return x >= 0 && y >= 0 && x < this.cols && y < this.rows; }
     isCore(x, y) { return this.coreCells.has(x + ',' + y); }
     isObstacle(x, y) { return this.inBounds(x, y) ? !!this.obstacles[y][x] : false; }
-    // 可建造:在界内、非核心、非地形障碍(资源格本身可建造)
+    isResource(x, y) { return !!this.getResource(x, y); }
+    // 可建造(地形层面):在界内、非核心、非地形障碍;
+    // 矿点格仅允许采料机,其余建筑(传送带 / 隧道 / 设备)的禁用判定由 main.js 处理
     isBuildable(x, y) { return this.inBounds(x, y) && !this.isCore(x, y) && !this.obstacles[y][x]; }
     // 可通行走廊:在界内、非障碍、非核心
     isWalkable(x, y) { return this.inBounds(x, y) && !this.isCore(x, y) && !this.obstacles[y][x]; }

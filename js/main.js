@@ -348,7 +348,7 @@
     const b = w.getBuilding(x, y);
     if (b) return { kind: 'occupied', html: '<b class="st-occ">被占用</b>(' + b.def.name + ')' };
     const resId = w.getResource(x, y);
-    if (resId) return { kind: 'ok', html: '<b class="st-ok">可建造</b> · 矿点(' + CFG.RESOURCES[resId].name + ')' };
+    if (resId) return { kind: 'occupied', html: '<b class="st-occ">仅采料机可建</b> · 矿点(' + CFG.RESOURCES[resId].name + ')' };
     return { kind: 'ok', html: '<b class="st-ok">可建造</b>' };
   }
 
@@ -361,6 +361,14 @@
         audio.fail();
       }
       return { ok: false, reason: w.isObstacle(x, y) ? 'terrain' : 'occupied' };
+    }
+    // 矿点(原料格)只能放采料机:传送带 / 隧道 / 加工设备等一律不可放在矿点上
+    if (type !== 'extractor' && w.getResource(x, y)) {
+      if (!silent) {
+        sim.notify('矿点上不能建造(仅采料机可放在矿点上)');
+        audio.fail();
+      }
+      return { ok: false, reason: 'resource' };
     }
     if (type === 'extractor' && !w.getResource(x, y)) {
       if (!silent) {
@@ -399,6 +407,11 @@
     const def = CFG.DEVICES.tunnel;
     if (!w.inBounds(x, y) || w.isCore(x, y) || w.isObstacle(x, y) || w.getBuilding(x, y)) {
       sim.notify(w.isObstacle(x, y) ? '地形阻挡,无法放置隧道' : '这里无法放置隧道');
+      audio.fail();
+      return;
+    }
+    if (w.getResource(x, y)) {
+      sim.notify('矿点上不能放置隧道(仅采料机可放在矿点上)');
       audio.fail();
       return;
     }
@@ -465,14 +478,14 @@
       const dl = v.drag.last;
       const dx = x - dl.x, dy = y - dl.y;
       v.previewDir = (Math.abs(dx) + Math.abs(dy) === 1 && w.inBounds(x, y)) ? dirFromDelta(dx, dy) : v.dir;
-      v.canPlace = w.isBuildable(x, y) && !existing && state.sim.canAfford(buildCost('belt'));
+      v.canPlace = w.isBuildable(x, y) && !existing && !w.getResource(x, y) && state.sim.canAfford(buildCost('belt'));
       return;
     }
     // 地下隧道:未放入口时预览入口;已放入口时按出口规则判定(同一直线、2~maxSpan 格)
     if (v.tool === 'tunnel') {
       const def = CFG.DEVICES.tunnel;
       if (!v.pendingTunnel) {
-        v.canPlace = w.isBuildable(x, y) && !existing && state.sim.canAfford(def.cost);
+        v.canPlace = w.isBuildable(x, y) && !existing && !w.getResource(x, y) && state.sim.canAfford(def.cost);
       } else {
         const pt = v.pendingTunnel;
         const d = CFG.DIRS[pt.dir];
@@ -480,12 +493,16 @@
         const dist = dx * d.x + dy * d.y;
         const aligned = (d.x !== 0) ? (dy === 0 && dx * d.x > 0) : (dx === 0 && dy * d.y > 0);
         v.previewDir = pt.dir;
-        v.canPlace = aligned && dist >= 2 && dist <= def.maxSpan && w.isBuildable(x, y) && !existing && state.sim.canAfford(def.cost);
+        v.canPlace = aligned && dist >= 2 && dist <= def.maxSpan && w.isBuildable(x, y) && !existing && !w.getResource(x, y) && state.sim.canAfford(def.cost);
       }
       return;
     }
     let ok = w.isBuildable(x, y) && !existing;
-    if (ok && v.tool === 'extractor' && !w.getResource(x, y)) ok = false;
+    if (ok && v.tool === 'extractor') {
+      if (!w.getResource(x, y)) ok = false;
+    } else if (ok && w.getResource(x, y)) {
+      ok = false;   // 矿点只能放采料机
+    }
     if (ok && !state.sim.canAfford(buildCost(v.tool))) ok = false;
     // 已存在同类型设备时,点击可切换配方 / 升级传送带 / 从该格继续拖拽,预览也显示为可点
     if (!ok && existing && existing.type === v.tool) {
@@ -1747,10 +1764,10 @@
     put('runePress', 18, 9, 2, 'rune');
     put('furnace', 17, 10, 3, 'radiance');
     put('wingMachine', 15, 9, 0, 'greaterWings');
-    // 三级传送带各一条
-    for (let x = 11; x <= 14; x++) put('belt', x, 11, 0, null, 1);
-    for (let x = 11; x <= 14; x++) put('belt', x, 12, 0, null, 2);
-    for (let x = 11; x <= 14; x++) put('belt', x, 13, 0, null, 3);
+    // 三级传送带各一条(放在无矿点的行上,避开下方云棉矿点)
+    for (let x = 11; x <= 14; x++) put('belt', x, 9, 0, null, 1);
+    for (let x = 11; x <= 14; x++) put('belt', x, 10, 0, null, 2);
+    for (let x = 11; x <= 14; x++) put('belt', x, 11, 0, null, 3);
     // 转角传送带示例(右 → 下 → 左 的 Z 形路线,两个圆弧转角)
     put('belt', 22, 5, 0, null, 1);
     put('belt', 23, 5, 0, null, 1);
@@ -1776,9 +1793,9 @@
     const tv2 = w.getBuilding(20, 9);
     if (tv1) { sim.beltInsert(tv1, 'goldenTear', 0.2); sim.beltInsert(tv1, 'goldenTear', 0.65); }
     if (tv2) { sim.beltInsert(tv2, 'seraphEye', 0.25); sim.beltInsert(tv2, 'holyArmor', 0.6); }
-    const b1 = w.getBuilding(13, 11);
-    const b2 = w.getBuilding(13, 12);
-    const b3 = w.getBuilding(13, 13);
+    const b1 = w.getBuilding(13, 9);
+    const b2 = w.getBuilding(13, 10);
+    const b3 = w.getBuilding(13, 11);
     if (b1) { sim.beltInsert(b1, 'radiance', 0.1); sim.beltInsert(b1, 'seraphEye', 0.55); }
     if (b2) { sim.beltInsert(b2, 'greaterWings', 0.05); sim.beltInsert(b2, 'holyArmor', 0.5); }
     if (b3) { sim.beltInsert(b3, 'rune', 0.1); sim.beltInsert(b3, 'soulCore', 0.45); sim.beltInsert(b3, 'halo', 0.75); }
