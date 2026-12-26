@@ -69,13 +69,20 @@
       this.notify('第 ' + this.wave + ' 波来袭!');
     }
 
-    // 切换设备配方(会清空缓存与进度)
+    // 手动切换设备配方:保留已有输入/输出缓冲(材料不浪费),仅切换生产目标;
+    // 若正在生产旧配方,取消当前进度并退还已消耗的原料
     setRecipe(b, recipeId) {
       if (!b || !b.def || !b.def.recipes) return false;
       if (!b.def.recipes.includes(recipeId)) return false;
       if (b.recipeId === recipeId) return false;
-      b.recipeId = recipeId;
-      this.world.resetMachine(b);
+      const oldR = CFG.RECIPES[b.recipeId];
+      if (b.crafting && oldR) {
+        for (const k in oldR.inputs) b.inputs[k] = (b.inputs[k] || 0) + oldR.inputs[k];
+        b.crafting = false;
+        b.progress = 0;
+      }
+      this.applyRecipe(b, recipeId);
+      b.idleTimer = 0;
       return true;
     }
 
@@ -253,24 +260,76 @@
       }
     }
 
-    // 加工设备:按配方消耗输入 → 产出物品或天使
+    // 每种原料的输入缓冲上限 = 当前配方需求量 × 2(例如需 1 个则上限 2 个,需 2 个则上限 4 个)
+    inputCap(r, itemId) {
+      return Math.max(1, (r.inputs[itemId] || 0) * (CFG.INPUT_CAP_MULT || 2));
+    }
+
+    // 输入缓冲中是否已凑齐某个配方
+    canCraftFromBuffer(b, r) {
+      for (const k in r.inputs) if ((b.inputs[k] || 0) < r.inputs[k]) return false;
+      return true;
+    }
+
+    // 该配方的输出缓冲是否已满(物品输出 / 单位输出)
+    isOutputFullFor(b, r) {
+      if (!r) return false;
+      if (r.output.type === 'item') return (b.output[r.output.id] || 0) >= CFG.OUTPUT_CAP;
+      return (b.unitOut ? b.unitOut.length : 0) >= (CFG.UNIT_OUTPUT_CAP || 2);
+    }
+
+    // 自动切换当前配方(不清空已有输入 / 输出缓冲,仅切换生产目标)
+    applyRecipe(b, rid) {
+      b.recipeId = rid;
+      const r = CFG.RECIPES[rid];
+      if (!r) return;
+      for (const k in r.inputs) if (b.inputs[k] == null) b.inputs[k] = 0;
+      if (r.output.type === 'item' && b.output[r.output.id] == null) b.output[r.output.id] = 0;
+    }
+
+    // 配方排队(多配方设备):当前配方材料不足(或输出已堵)时,自动切到下一个缓冲中材料已足够的配方
+    // 返回是否发生了切换
+    tryAutoSwitchRecipe(b) {
+      const def = b.def;
+      if (!def || !def.recipes || def.recipes.length < 2) return false;
+      const cur = CFG.RECIPES[b.recipeId];
+      if (cur && this.canCraftFromBuffer(b, cur) && !this.isOutputFullFor(b, cur)) return false;
+      const n = def.recipes.length;
+      const idx = def.recipes.indexOf(b.recipeId);
+      for (let step = 1; step < n; step++) {
+        const rid = def.recipes[(idx + step) % n];
+        const r = CFG.RECIPES[rid];
+        if (!r || this.isOutputFullFor(b, r)) continue;
+        if (!this.canCraftFromBuffer(b, r)) continue;
+        this.applyRecipe(b, rid);
+        return true;
+      }
+      return false;
+    }
+
+    // 加工设备:输入缓冲(每原料上限 = 需求量×2)→ 输出缓冲(物品 / 单位)→ 输出到箭头方向
     updateMachine(b, dt) {
+      if (!b.recipeId) return;
+      // 0) 多配方自动排队:当前配方持续缺料(超过 AUTO_SWITCH_DELAY 秒)或输出堵时,自动切到下一个材料足够的配方
+      if (!b.crafting) {
+        b.idleTimer = (b.idleTimer || 0) + dt;
+        if (b.idleTimer >= (CFG.AUTO_SWITCH_DELAY || 2.5)) {
+          if (this.tryAutoSwitchRecipe(b)) b.idleTimer = 0;
+        }
+      } else {
+        b.idleTimer = 0;
+      }
       const r = CFG.RECIPES[b.recipeId];
       if (!r) return;
-      // 1) 尝试开始生产
-      if (!b.crafting) {
-        let ok = true;
-        for (const k in r.inputs) {
-          if ((b.inputs[k] || 0) < r.inputs[k]) { ok = false; break; }
-        }
-        const outFull = r.output.type === 'item' && (b.output[b.outputId] || 0) >= CFG.OUTPUT_CAP;
-        if (ok && !outFull) {
+      // 1) 尝试开始生产(输出缓冲满则暂停生产,不吞原料)
+      if (!b.crafting && !this.isOutputFullFor(b, r)) {
+        if (this.canCraftFromBuffer(b, r)) {
           for (const k in r.inputs) b.inputs[k] -= r.inputs[k];
           b.crafting = true;
           b.progress = 0;
         }
       }
-      // 2) 推进生产进度
+      // 2) 推进生产进度;完成后成品先进入输出缓冲
       if (b.crafting) {
         b.progress += dt;
         if (b.progress >= r.time) {
@@ -281,48 +340,65 @@
             const id = r.output.id;
             b.output[id] = (b.output[id] || 0) + r.output.count;
           } else {
-            this.emitUnit(r, b);
+            if (!b.unitOut) b.unitOut = [];
+            for (let i = 0; i < r.output.count; i++) {
+              b.unitOut.push({ id: r.output.id, purityCost: r.purityCost || 0 });
+            }
           }
         }
       }
-      // 3) 把产出推到箭头方向(传送带或下一台设备)
+      // 3) 单位输出缓冲:释放待降生的天使
+      if (b.unitOut && b.unitOut.length) {
+        this.emitUnit(b.unitOut.shift(), b);
+      }
+      // 4) 物品输出缓冲:沿箭头方向推到传送带 / 隧道入口 / 设备 / 回收站(目标有空间才交货)
       b.outTimer -= dt;
-      if (b.outputId && (b.output[b.outputId] || 0) > 0 && b.outTimer <= 0) {
-        const tc = this.targetCell(b);
-        if (this.tryPushToCell(tc.x, tc.y, b.outputId)) {
-          b.output[b.outputId]--;
-          b.outTimer = 0.14;
+      if (b.outTimer <= 0) {
+        for (const id in b.output) {
+          if (b.output[id] > 0) {
+            const tc = this.targetCell(b);
+            if (this.tryPushToCell(tc.x, tc.y, id)) {
+              b.output[id]--;
+              b.outTimer = 0.14;
+            }
+            break;
+          }
         }
       }
       b.working = b.crafting;
     }
 
-    // 产出单位(天使):落在设备箭头方向一侧;按神学纯度判定是否残次
-    emitUnit(r, b) {
+    // 释放一个单位成品(天使):落在设备箭头方向一侧;按神学纯度判定是否残次
+    emitUnit(u, b) {
+      if (!u) return;
       const d = CFG.DIRS[b.dir];
       const ux = clamp(b.x + 0.5 + d.x * 0.95, 0.6, this.world.cols - 0.8);
       const uy = clamp(b.y + 0.5 + d.y * 0.95, 1.2, this.world.rows - 1.2);
-      const id = r.output.id;
-      const def = CFG.ANGELS[id];
+      const def = CFG.ANGELS[u.id];
       if (!def) return;
       const ch = this.defectChance();
       const defect = CFG.PURITY.enabled && Math.random() < ch;
-      if (CFG.PURITY.enabled && r.purityCost) {
-        this.purity = Math.max(0, this.purity - r.purityCost);
+      if (CFG.PURITY.enabled && u.purityCost) {
+        this.purity = Math.max(0, this.purity - u.purityCost);
       }
-      for (let i = 0; i < r.output.count; i++) {
-        this.spawnAngel(id, ux, uy, defect);
-      }
+      this.spawnAngel(u.id, ux, uy, defect);
       if (defect) {
         this.addFloatText(ux, uy - 0.5, '残次' + def.name + ' 降生…', '#ff9a7a');
         this.burst(ux, uy, '#8b5a9a', 16, 0.9);
       } else {
-        this.addFloatText(ux, uy - 0.5, '+' + r.output.count + ' ' + def.name, '#fff1b8');
+        this.addFloatText(ux, uy - 0.5, '+1 ' + def.name, '#fff1b8');
         this.burst(ux, uy, '#fff1b8', 8, 0.6);
       }
     }
 
-    // 设备 / 采料机向相邻格输出物品(传送带、地下隧道入口、加工设备可接收;隧道出口不接受外部塞入)
+    // 回收站:接收任意物品并销毁(泄流),不占用传送带
+    recycleAccept(b, itemId) {
+      b.recycled = (b.recycled || 0) + 1;
+      b.lastRx = this.time;
+      return true;
+    }
+
+    // 设备 / 采料机向相邻格输出物品(传送带、地下隧道入口、加工设备、回收站可接收;隧道出口不接受外部塞入)
     tryPushToCell(x, y, itemId) {
       const w = this.world;
       if (!w.inBounds(x, y)) return false;
@@ -333,15 +409,16 @@
         if (nb.role === 'in') return this.beltInsert(nb, itemId, 0);
         return false;
       }
+      if (nb.type === 'recycle') return this.recycleAccept(nb, itemId);
       if (nb.type === 'extractor') return false;
       return this.machineAccept(nb, itemId);
     }
 
-    // 加工设备能否接收某种物品:只收当前配方需要的原料,且不超过缓存上限
+    // 加工设备能否接收某种物品:只收当前配方需要的原料,且不超过该原料缓冲上限(需求量×2);满了不接收,物品留在传送带上
     machineAccept(b, itemId) {
       const r = CFG.RECIPES[b.recipeId];
       if (!r || !(itemId in r.inputs)) return false;
-      if ((b.inputs[itemId] || 0) >= CFG.INPUT_CAP) return false;
+      if ((b.inputs[itemId] || 0) >= this.inputCap(r, itemId)) return false;
       b.inputs[itemId]++;
       return true;
     }
@@ -415,6 +492,7 @@
         if (nb.role === 'in') return this.beltInsert(nb, itemId, over);
         return false;
       }
+      if (nb.type === 'recycle') return this.recycleAccept(nb, itemId);
       if (nb.type === 'extractor') return false;
       return this.machineAccept(nb, itemId);
     }

@@ -104,7 +104,7 @@
     },
     furnace: {
       name: '圣光熔炉', category: '加工', hotkey: 'E', cost: 45,
-      desc: '高温熔炉,可切换「光环」「灵魂核」「圣辉」三种配方(切换会清空缓存)。',
+      desc: '高温熔炉,可切换「光环」「灵魂核」「圣辉」三种配方(切换保留已有缓冲;当前配方材料不足时自动切到材料足够的配方)。',
       recipes: ['halo', 'soulCore', 'radiance'],
     },
     wingMachine: {
@@ -134,13 +134,17 @@
     },
     foundry: {
       name: '铸造台', category: '核心', hotkey: 'Y', cost: 70,
-      desc: '按配方铸造 T1~T5 天使;每个天使除原材料外还需 1 个对应核心配件(羽核/骨核/瞳核/万瞳核/几何核);每次铸造消耗神学纯度,纯度越低越容易铸出残次品。',
+      desc: '按配方铸造 T1~T5 天使;只接收当前配方需要的原料(每种原料缓冲上限 = 需求量×2);每次铸造消耗神学纯度,纯度越低越容易铸出残次品。',
       recipes: ['seraphT1', 'guardianT2', 'seraphT3', 'seraphT4', 'metatronT5'],
+    },
+    recycle: {
+      name: '回收站', category: '物流', hotkey: 'H', cost: 20,
+      desc: '接收传送带或设备送来的任意多余原料 / 零件并直接回收销毁,用于给堵塞的产线泄流,防止堵死整条线。',
     },
   };
 
   // 建筑菜单顺序
-  const BUILD_ORDER = ['extractor', 'belt', 'tunnel', 'furnace', 'wingMachine', 'boneAltar', 'eyeInfuser', 'armorForge', 'runePress', 'foundry'];
+  const BUILD_ORDER = ['extractor', 'belt', 'tunnel', 'furnace', 'wingMachine', 'boneAltar', 'eyeInfuser', 'armorForge', 'runePress', 'foundry', 'recycle'];
 
   // 传送带等级:3 级速度
   const BELT_LEVELS = [
@@ -302,9 +306,11 @@
   const REFUND_RATE = 0.5;
 
   // 设备缓存与物品间距常量
-  const INPUT_CAP = 8;       // 加工设备每种原料的输入缓存上限
-  const OUTPUT_CAP = 4;      // 加工设备产出缓存上限
-  const ITEM_SPACING = 0.3;  // 传送带上相邻物品的最小间距(格)
+  const INPUT_CAP_MULT = 2;   // 每种原料的输入缓冲上限 = 当前配方需求量 × 2(超过上限不再接收该原料)
+  const OUTPUT_CAP = 4;       // 加工设备产出缓存上限(物品)
+  const UNIT_OUTPUT_CAP = 2;  // 单位输出缓冲上限(铸造台待释放的天使数)
+  const AUTO_SWITCH_DELAY = 2.5; // 多配方设备:当前配方连续缺料超过该秒数,且下一配方材料已足够时才自动切换
+  const ITEM_SPACING = 0.3;   // 传送带上相邻物品的最小间距(格)
 
   // 神学纯度机制(第二阶段启用)
   // 铸造单位消耗纯度;纯度越低,铸出"残次天使"的概率越高(属性随机、外观异常)
@@ -323,7 +329,7 @@
     DEVICES: DEVICES, BUILD_ORDER: BUILD_ORDER, BELT_LEVELS: BELT_LEVELS,
     ANGELS: ANGELS, ENEMIES: ENEMIES, CORE: CORE, LANES: LANES, WAVE: WAVE,
     START_FAITH: START_FAITH, REFUND_RATE: REFUND_RATE,
-    INPUT_CAP: INPUT_CAP, OUTPUT_CAP: OUTPUT_CAP, ITEM_SPACING: ITEM_SPACING,
+    INPUT_CAP_MULT: INPUT_CAP_MULT, OUTPUT_CAP: OUTPUT_CAP, UNIT_OUTPUT_CAP: UNIT_OUTPUT_CAP, AUTO_SWITCH_DELAY: AUTO_SWITCH_DELAY, ITEM_SPACING: ITEM_SPACING,
     PURITY: PURITY,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

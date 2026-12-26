@@ -38,6 +38,19 @@
         { d: 'M10.2 13.6h3.6', w: 1.1, cut: true },
       ],
     },
+    // 回收站 = 回收箱(用于回收多余原料,防止传送带堵塞)
+    recycle: {
+      fills: [
+        'M5 8h14l-1.1 11.6a2.2 2.2 0 0 1-2.2 2H8.3a2.2 2.2 0 0 1-2.2-2z',
+        'M4 5h16v2.2H4z',
+        'M9.2 2.6h5.6v2.2H9.2z',
+      ],
+      lines: [
+        { d: 'M9.4 11v7.4', w: 1.3, cut: true },
+        { d: 'M12 11v7.4', w: 1.3, cut: true },
+        { d: 'M14.6 11v7.4', w: 1.3, cut: true },
+      ],
+    },
     // 圣光熔炉 = 火焰炉
     furnace: {
       fills: [
@@ -121,6 +134,7 @@
     armorForge: '#f0b45a',
     runePress: '#9d8bff',
     foundry: '#ffe27a',
+    recycle: '#8ef0a0',
   };
 
   G.GAME_ICONS = GAME_ICONS;

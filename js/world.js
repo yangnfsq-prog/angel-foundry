@@ -39,16 +39,7 @@
     { type: 'sinAsh',         x: 33, y: 10, r: 1.3 },
   ];
 
-  // 障碍物「圣域岩柱」:集中成块的 2×2 方块(单块 4 格,避免单格散落障碍)
-  // 位置约束:全部位于中右部内部区域;最外 2 圈保留为空地(外围多加空地);
-  //           避开左侧开局区(cols 0~26 无任何障碍)、避开矿点、避开敌人行进通道行与右侧刷新区
-  const OBSTACLE_CLUSTERS = [
-    { x: 30, y: 2,  w: 2, h: 2 },
-    { x: 35, y: 5,  w: 2, h: 2 },
-    { x: 27, y: 9,  w: 2, h: 2 },
-    { x: 33, y: 13, w: 2, h: 2 },
-    { x: 36, y: 17, w: 2, h: 2 },
-  ];
+  // 说明:已移除「圣域岩柱」地形障碍,全图为平坦可建造区(保留 obstacles 结构与校验逻辑作兼容)
 
   const MAP_MAX_ATTEMPTS = 24;   // 连通性校验失败时最多重生成次数
 
@@ -97,7 +88,6 @@
         this.seed = seed;
         this.resetGrids();
         this.generateResources(seed);
-        this.generateObstacles();
         const check = this.validateMap();
         this.mapAttempts = attempt + 1;
         if (check.ok) {
@@ -157,32 +147,6 @@
         if (!has && this.inBounds(p.x, p.y) && !this.isCore(p.x, p.y) && !this.resources[p.y][p.x]) {
           this.resources[p.y][p.x] = p.type;
         }
-      }
-    }
-
-    // 生成成块障碍:只放置完整的 2×2 岩柱块(任何一格与矿点/核心/通道行/边界冲突则整块放弃,绝不产生单格散落障碍)
-    // 同时保证最外 2 圈(外围空地)完全无障碍
-    generateObstacles() {
-      for (const cl of OBSTACLE_CLUSTERS) {
-        const cells = [];
-        let valid = true;
-        for (let dy = 0; dy < cl.h && valid; dy++) {
-          for (let dx = 0; dx < cl.w && valid; dx++) {
-            const x = cl.x + dx;
-            const y = cl.y + dy;
-            if (!this.inBounds(x, y) || this.isCore(x, y) || this.resources[y][x]) { valid = false; break; }
-            if (x < 2 || y < 2 || x >= this.cols - 2 || y >= this.rows - 2) { valid = false; break; } // 外围 2 圈留空
-            if (x >= this.cols - 3) { valid = false; break; }        // 不占敌人刷新区
-            if (CFG.LANES.indexOf(y) !== -1) { valid = false; break; } // 不占敌人行进通道行
-            cells.push({ x: x, y: y });
-          }
-        }
-        if (!valid || cells.length < 4) continue;
-        for (const c of cells) {
-          this.obstacles[c.y][c.x] = true;
-          this.obstacleList.push(c);
-        }
-        this.obstacleClusters.push(cells);
       }
     }
 
@@ -326,6 +290,11 @@
         b.buffer = [];
         b.timer = 0;
         b.outTimer = 0;
+      } else if (type === 'recycle') {
+        // 回收站:接收任意物品并销毁,防止传送带堵塞
+        b.recycled = 0;
+        b.lastRx = -1;
+        b.working = false;
       } else {
         b.recipeId = recipeId || (def.recipes && def.recipes[0]) || null;
         b.produced = 0;
@@ -335,22 +304,21 @@
       return b;
     }
 
-    // 重置加工设备的缓存与进度(切换配方时也会调用)
+    // 重置加工设备的缓存与进度(手动切换配方时也会调用)
+    // 输入缓冲 inputs: 物品 id → 数量;输出缓冲 output: 物品 id → 数量;单位输出缓冲 unitOut: 待释放的天使 id 列表
     resetMachine(b) {
       b.inputs = {};
       b.output = {};
-      b.outputId = null;
+      b.unitOut = [];
       b.progress = 0;
       b.crafting = false;
       b.outTimer = 0;
+      b.idleTimer = 0;
       b.working = false;
       const r = CFG.RECIPES[b.recipeId];
       if (r) {
         for (const k in r.inputs) b.inputs[k] = 0;
-        if (r.output.type === 'item') {
-          b.outputId = r.output.id;
-          b.output[b.outputId] = 0;
-        }
+        if (r.output.type === 'item') b.output[r.output.id] = 0;
       }
     }
   }

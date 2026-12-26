@@ -1295,6 +1295,7 @@
       '<div class="rl-row dim">设备箭头方向是输出口;原料从任意一侧的传送带送入即可。</div>' +
       '<div class="rl-row dim">矿点上的字:血·尘·骨·棉·泪·油·饼·灰</div>' +
       '<div class="rl-row dim">传送带 T1/T2/T3 速度 2.0 / 3.0 / 4.2 格每秒;铸造消耗神学纯度,纯度低会出残次品。</div>' +
+      '<div class="rl-row dim">机器每种原料缓冲上限 = 需求量×2,输出堵(红)或输入满(琥珀)时暂停生产,物料留在传送带上;多余原料可送入回收站(H)销毁泄流。</div>' +
       '<div class="rl-row dim">反制:雷达站给附近敌人加速加攻速;探照灯锁定 6 格内天使使其增伤 35%;轰炸机范围轰炸。</div></div>';
     recipeListEl.innerHTML = h;
   }
@@ -1348,6 +1349,8 @@
       } else {
         h += '<div class="info-line">点击空地放置<b>入口</b>,再沿箭头方向 2~' + def.maxSpan + ' 格处点击放置<b>出口</b>;中间格不占用</div>';
       }
+    } else if (type === 'recycle') {
+      h += '<div class="info-line">接收任意原料 / 零件并回收销毁,给堵塞的产线泄流</div>';
     }
     h += '<div class="info-line dim">朝向:' + CFG.DIRS[state.view.dir].name + '(F / 滚轮旋转)</div>';
     if (state.view.hover) {
@@ -1369,37 +1372,53 @@
       h += '<div class="info-line">T' + lv.level + ' ' + lv.name + ' · ' + b.speed + ' 格/秒</div>';
       const names = b.items.map((it) => CFG.ITEMS[it.id].name);
       h += '<div class="info-line dim">携带:' + (names.length ? names.join('、') : '空') + '</div>';
+    } else if (b.type === 'tunnel') {
+      h += '<div class="info-line">' + (b.role === 'out' ? '隧道出口(向箭头方向送出物料)' : '隧道入口(物料从箭头方向进入地下,2~' + (b.def.maxSpan || 8) + ' 格内的同向出口接出)') + '</div>';
+      h += '<div class="info-line dim">' + b.def.desc + '</div>';
+    } else if (b.type === 'recycle') {
+      h += '<div class="info-line">已回收:<b class="cost">' + (b.recycled || 0) + '</b> 件</div>';
+      h += '<div class="info-line dim">' + b.def.desc + '</div>';
     } else {
       const r = CFG.RECIPES[b.recipeId];
       if (!r) return h;
       h += recipeButtonsHtml(b.type, b.recipeId, 'switch-recipe');
-      h += '<div class="buf-title">原料缓存</div>';
+      const mult = CFG.INPUT_CAP_MULT || 2;
+      h += '<div class="buf-title">输入缓冲(每种原料上限 = 需求量×' + mult + ',满了不再接收)</div>';
       for (const k in r.inputs) {
         const cur = b.inputs[k] || 0;
         const need = r.inputs[k];
+        const cap = Math.max(1, need * mult);
         const item = CFG.ITEMS[k];
-        const pct = Math.min(100, cur / CFG.INPUT_CAP * 100);
+        const pct = Math.min(100, cur / cap * 100);
         h += '<div class="buf-row"><span class="dot" style="background:' + item.color + '"></span>' +
           '<span class="buf-name">' + item.name + '</span>' +
           '<span class="buf-bar"><i style="width:' + pct.toFixed(0) + '%;background:' + item.color + '"></i></span>' +
-          '<span class="buf-num">' + cur + '/' + CFG.INPUT_CAP + '</span>' +
+          '<span class="buf-num">' + cur + '/' + cap + '</span>' +
           '<span class="buf-need">需' + need + '</span></div>';
       }
-      // 状态
+      // 状态:生产中 / 输出堵(暂停生产) / 输入满(缺其它原料) / 缺料 / 待命
       let st;
       if (b.crafting) {
         st = '生产中 ' + Math.floor(b.progress / r.time * 100) + '%';
       } else {
         let missing = false;
+        let inputFull = false;
         for (const k in r.inputs) {
-          if ((b.inputs[k] || 0) < r.inputs[k]) { missing = true; break; }
+          const cur = b.inputs[k] || 0;
+          if (cur < r.inputs[k]) missing = true;
+          if (cur >= Math.max(1, r.inputs[k] * mult)) inputFull = true;
         }
-        if (missing) st = '缺料';
-        else if (b.outputId && (b.output[b.outputId] || 0) >= CFG.OUTPUT_CAP) st = '停产(堵塞)';
+        const outFull = r.output.type === 'item'
+          ? ((b.output[r.output.id] || 0) >= CFG.OUTPUT_CAP)
+          : ((b.unitOut ? b.unitOut.length : 0) >= (CFG.UNIT_OUTPUT_CAP || 2));
+        if (outFull) st = '输出堵(暂停生产)';
+        else if (missing && inputFull) st = '输入满(缺其它原料)';
+        else if (missing) st = '缺料';
         else st = '待命';
       }
       let extra = '';
-      if (b.outputId) extra += ' · 产出 ' + (b.output[b.outputId] || 0) + '/' + CFG.OUTPUT_CAP;
+      if (r.output.type === 'item') extra += ' · 产出缓冲 ' + (b.output[r.output.id] || 0) + '/' + CFG.OUTPUT_CAP;
+      else extra += ' · 待降生 ' + (b.unitOut ? b.unitOut.length : 0) + '/' + (CFG.UNIT_OUTPUT_CAP || 2);
       h += '<div class="info-line">状态:<b>' + st + '</b> · 累计 ' + (b.produced || 0) + extra + '</div>';
       if (r.output.type === 'unit' && CFG.ANGELS[r.output.id]) {
         const ad = CFG.ANGELS[r.output.id];
@@ -1426,11 +1445,6 @@
     const hy = v.hover.y;
     const st = cellStatus(hx, hy);
     const coord = '<span class="info-coord">(' + (hx + 1) + ', ' + (hy + 1) + ')</span>';
-    if (w.isObstacle(hx, hy)) {
-      return '<div class="info-title">圣域岩柱' + coord + '</div>' +
-        '<div class="info-line">格子状态:' + st.html + '</div>' +
-        '<div class="info-line dim">成块地形障碍,不可建造 / 通行,可从两侧绕行</div>';
-    }
     const b = w.getBuilding(hx, hy);
     if (b) {
       return '<div class="info-title">' + b.def.name + coord + '</div>' +
@@ -1793,6 +1807,11 @@
     const tv2 = w.getBuilding(20, 9);
     if (tv1) { sim.beltInsert(tv1, 'goldenTear', 0.2); sim.beltInsert(tv1, 'goldenTear', 0.65); }
     if (tv2) { sim.beltInsert(tv2, 'seraphEye', 0.25); sim.beltInsert(tv2, 'holyArmor', 0.6); }
+    // 回收站示例:多余的原料送入回收站销毁泄流,避免产线堵塞
+    put('belt', 25, 11, 0, null, 1);
+    put('recycle', 26, 11, 0);
+    const rv1 = w.getBuilding(25, 11);
+    if (rv1) { sim.beltInsert(rv1, 'holyBlood', 0.2); sim.beltInsert(rv1, 'sinAsh', 0.6); }
     const b1 = w.getBuilding(13, 9);
     const b2 = w.getBuilding(13, 10);
     const b3 = w.getBuilding(13, 11);

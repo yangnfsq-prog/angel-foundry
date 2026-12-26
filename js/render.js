@@ -21,6 +21,7 @@
     armorForge:  { base: '#2c2010', inner: '#493518', glow: '#f0b45a' },
     runePress:   { base: '#141743', inner: '#242a66', glow: '#9d8bff' },
     foundry:     { base: '#1a1140', inner: '#2e1f63', glow: '#ffe27a' },
+    recycle:     { base: '#12281c', inner: '#1e4230', glow: '#8ef0a0' },
   };
 
   // 三级传送带的配色:青 → 蓝紫 → 金
@@ -714,9 +715,13 @@
   }
 
   // ============ 建筑运行状态(纯渲染判定) ============
-  // working: 生产中 | starved: 缺料(变暗) | blocked: 停产/堵塞(红色) | idle: 待命
-  function getBuildingState(b) {
-    if (b.type === 'belt') return 'working';
+  // working: 生产中(绿) | starved: 缺料(变暗) | inputfull: 输入满(琥珀闪,缺其它原料导致暂停)
+  // blocked: 输出堵(红色闪,输出缓冲满暂停生产) | idle: 待命
+  function getBuildingState(b, t) {
+    if (b.type === 'belt' || b.type === 'tunnel') return 'working';
+    if (b.type === 'recycle') {
+      return (t != null && b.lastRx >= 0 && (t - b.lastRx) < 0.35) ? 'working' : 'idle';
+    }
     if (b.type === 'extractor') {
       if (!b.resource) return 'blocked';
       return b.buffer.length >= b.def.buffer ? 'blocked' : 'working';
@@ -724,18 +729,31 @@
     const r = CFG.RECIPES[b.recipeId];
     if (!r) return 'idle';
     if (b.crafting) return 'working';
-    if (r.output.type === 'item' && b.outputId && (b.output[b.outputId] || 0) >= CFG.OUTPUT_CAP) return 'blocked';
-    for (const k in r.inputs) {
-      if ((b.inputs[k] || 0) < r.inputs[k]) return 'starved';
+    // 输出缓冲满 → 输出堵(暂停生产)
+    if (r.output.type === 'item') {
+      if ((b.output[r.output.id] || 0) >= CFG.OUTPUT_CAP) return 'blocked';
+    } else if (b.unitOut && b.unitOut.length >= (CFG.UNIT_OUTPUT_CAP || 2)) {
+      return 'blocked';
     }
+    // 输入状态:是否有原料不足;是否有原料已达到缓冲上限(需求量 × 2)
+    let missing = false;
+    let inputFull = false;
+    const mult = CFG.INPUT_CAP_MULT || 2;
+    for (const k in r.inputs) {
+      const cur = b.inputs[k] || 0;
+      if (cur < r.inputs[k]) missing = true;
+      if (cur >= Math.max(1, r.inputs[k] * mult)) inputFull = true;
+    }
+    if (missing) return inputFull ? 'inputfull' : 'starved';
     return 'working';
   }
 
-  // 状态指示灯(建筑右上角):绿=生产中,灰=缺料,红闪=停产,琥珀=待命
+  // 状态指示灯(建筑右上角):绿=生产中,灰=缺料,琥珀闪=输入满,红闪=输出堵/停产,琥珀=待命
   function drawStatusLed(ctx, x, y, state, t) {
     let color, glow, alpha = 1;
     if (state === 'working') { color = '#6dffb0'; glow = '#6dffb0'; }
     else if (state === 'blocked') { color = '#ff4d5e'; glow = '#ff4d5e'; alpha = 0.35 + 0.65 * Math.abs(Math.sin(t * 6)); }
+    else if (state === 'inputfull') { color = '#ffb347'; glow = '#ffb347'; alpha = 0.45 + 0.55 * Math.abs(Math.sin(t * 5)); }
     else if (state === 'starved') { color = '#59608a'; glow = 'transparent'; }
     else { color = '#ffd257'; glow = '#ffd257'; }
     ctx.save();
@@ -1700,7 +1718,7 @@
     const cy = py(b.y + 0.5);
     const st = DEVICE_STYLE.extractor;
     const res = b.resource ? CFG.RESOURCES[b.resource] : null;
-    const state = getBuildingState(b);
+    const state = getBuildingState(b, t);
     const ang = Math.atan2(DIRS[b.dir].y, DIRS[b.dir].x);
     const pulse = 0.5 + 0.5 * Math.sin(t * 5 + b.id);
     const glowCol = res ? res.color : st.glow;
@@ -1820,7 +1838,7 @@
     const cx = px(b.x + 0.5);
     const cy = py(b.y + 0.5);
     const st = DEVICE_STYLE[b.type] || DEVICE_STYLE.foundry;
-    const state = getBuildingState(b);
+    const state = getBuildingState(b, t);
     const ang = Math.atan2(DIRS[b.dir].y, DIRS[b.dir].x);
     const pulse = 0.5 + 0.5 * Math.sin(t * 5 + b.id);
     ctx.save();
@@ -1841,7 +1859,7 @@
       ctx.arc(0, 0, pr, 0, Math.PI * 2);
       ctx.fill();
     }
-    // 停产:红色警示环(闪烁)
+    // 输出堵:红色警示环(闪烁)
     if (state === 'blocked') {
       ctx.save();
       ctx.globalAlpha = 0.35 + 0.55 * Math.abs(Math.sin(t * 6));
@@ -1850,6 +1868,18 @@
       ctx.shadowColor = '#ff4d5e';
       ctx.shadowBlur = 12;
       rr(ctx, -T / 2 + 1, -T / 2 + 1, T - 2, T - 2, 11);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 输入满:琥珀色警示环(闪烁,缺其它原料导致暂停)
+    if (state === 'inputfull') {
+      ctx.save();
+      ctx.globalAlpha = 0.35 + 0.5 * Math.abs(Math.sin(t * 5));
+      ctx.strokeStyle = '#ffb347';
+      ctx.lineWidth = 2.2;
+      ctx.shadowColor = '#ffb347';
+      ctx.shadowBlur = 10;
+      rr(ctx, -T / 2 + 1.5, -T / 2 + 1.5, T - 3, T - 3, 10);
       ctx.stroke();
       ctx.restore();
     }
@@ -1869,13 +1899,17 @@
       ctx.strokeStyle = 'rgba(255,90,105,0.85)';
       ctx.shadowColor = '#ff4d5e';
       ctx.shadowBlur = 6;
+    } else if (state === 'inputfull') {
+      ctx.strokeStyle = 'rgba(255,179,71,0.85)';
+      ctx.shadowColor = '#ffb347';
+      ctx.shadowBlur = 6;
     } else {
       ctx.strokeStyle = 'rgba(130,150,220,0.30)';
       ctx.shadowBlur = 0;
     }
     ctx.stroke();
     ctx.shadowBlur = 0;
-    // 缺料:整体变暗
+    // 缺料:整体变暗(输入满时也略微压暗提示暂停)
     if (state === 'starved') {
       ctx.fillStyle = 'rgba(5,7,22,0.55)';
       rr(ctx, -T / 2 + 4, -T / 2 + 4, T - 8, T - 8, 10);
@@ -1886,19 +1920,21 @@
     if (state === 'starved') ctx.globalAlpha = 0.42;
     drawIcon(ctx, b.type, 0, 0, 30, iconColor(b.type), { glow: state === 'working' ? 6 + pulse * 5 : 0 });
     ctx.restore();
-    // 输出方向箭头
-    ctx.save();
-    ctx.rotate(ang);
-    ctx.fillStyle = state === 'starved' ? 'rgba(150,160,205,0.6)' : st.glow;
-    ctx.shadowColor = st.glow;
-    ctx.shadowBlur = state === 'working' ? 6 : 0;
-    ctx.beginPath();
-    ctx.moveTo(T / 2 - 2.5, 0);
-    ctx.lineTo(T / 2 - 10, -4.6);
-    ctx.lineTo(T / 2 - 10, 4.6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
+    // 输出方向箭头(回收站无输出口)
+    if (b.type !== 'recycle') {
+      ctx.save();
+      ctx.rotate(ang);
+      ctx.fillStyle = state === 'starved' ? 'rgba(150,160,205,0.6)' : st.glow;
+      ctx.shadowColor = st.glow;
+      ctx.shadowBlur = state === 'working' ? 6 : 0;
+      ctx.beginPath();
+      ctx.moveTo(T / 2 - 2.5, 0);
+      ctx.lineTo(T / 2 - 10, -4.6);
+      ctx.lineTo(T / 2 - 10, 4.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
     // 进度条
     if (b.crafting) {
       const r = CFG.RECIPES[b.recipeId];
