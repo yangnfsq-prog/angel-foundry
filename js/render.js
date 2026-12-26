@@ -452,8 +452,8 @@
       drawCore(ctx, sim, now);
 
       const buildings = Array.from(this.world.buildings.values());
-      for (const b of buildings) if (b.type === 'belt') drawBelt(ctx, b, t);
-      for (const b of buildings) if (b.type === 'belt') drawBeltItems(ctx, b);
+      for (const b of buildings) if (b.type === 'belt') drawBelt(ctx, b, t, this.world);
+      for (const b of buildings) if (b.type === 'belt') drawBeltItems(ctx, b, this.world);
       this.updateFx(dt, buildings);
       for (const b of buildings) if (b.type !== 'belt') drawDevice(ctx, b, t);
       ctx.restore();
@@ -775,8 +775,128 @@
     ctx.restore();
   }
 
-  // ============ 传送带(流动箭头 + 流光 + 发光护栏) ============
-  function drawBelt(ctx, b, t) {
+  // ============ 传送带(流动箭头 + 流光 + 发光护栏;转弯处为圆弧转角传送带) ============
+  // 判断本格是否为转弯格:相邻格有传送带指向本格、方向与本格垂直 → 返回来料方向向量 {dx, dy};否则返回 null(直线)
+  function getBeltCorner(b, world) {
+    if (!world) return null;
+    const D = DIRS[b.dir];
+    let corner = null;
+    for (let k = 0; k < 4; k++) {
+      const d = DIRS[k];
+      const nb = world.getBuilding(b.x - d.x, b.y - d.y);
+      if (!nb || nb.type !== 'belt' || nb.dir !== k) continue;   // 邻格必须是指向本格的传送带
+      if (d.x === D.x && d.y === D.y) return null;               // 有直线来料 → 按直线绘制
+      if (d.x === -D.x && d.y === -D.y) continue;                // 排除从出口倒灌的对向来料
+      if (!corner) corner = { dx: d.x, dy: d.y };                // 垂直方向来料 → 转角
+    }
+    return corner;
+  }
+
+  // 圆弧转角参数:圆心在入口边与出口边交汇的格子角上,半径 = 半格
+  function cornerGeom(b, prev) {
+    const cx = px(b.x + 0.5);
+    const cy = py(b.y + 0.5);
+    const D = DIRS[b.dir];
+    const R = T / 2;
+    const ox = cx + 0.5 * D.x * T - 0.5 * prev.dx * T;
+    const oy = cy + 0.5 * D.y * T - 0.5 * prev.dy * T;
+    const thE = Math.atan2(-D.y, -D.x);       // 入口边中点(来料一侧)的圆心角
+    const thX = Math.atan2(prev.dy, prev.dx); // 出口边中点的圆心角
+    let dth = thX - thE;
+    while (dth > Math.PI) dth -= Math.PI * 2;
+    while (dth < -Math.PI) dth += Math.PI * 2;
+    return { cx: cx, cy: cy, ox: ox, oy: oy, R: R, thE: thE, dth: dth, ccw: dth < 0 };
+  }
+
+  function drawBeltCorner(ctx, b, t, prev) {
+    const tier = b.tier || 1;
+    const st = BELT_STYLE[tier - 1] || BELT_STYLE[0];
+    const g = cornerGeom(b, prev);
+    const band = T - 10;                 // 履带宽度
+    const arcLen = Math.abs(g.dth) * g.R;
+    ctx.save();
+    ctx.lineCap = 'butt';
+    // 外描边弧
+    ctx.strokeStyle = st.edge;
+    ctx.lineWidth = band + 3;
+    ctx.beginPath();
+    ctx.arc(g.ox, g.oy, g.R, g.thE, g.thE + g.dth, g.ccw);
+    ctx.stroke();
+    // 底座弧
+    ctx.strokeStyle = st.base;
+    ctx.lineWidth = band;
+    ctx.beginPath();
+    ctx.arc(g.ox, g.oy, g.R, g.thE, g.thE + g.dth, g.ccw);
+    ctx.stroke();
+    // 外圈渐暗,增加弧面层次
+    ctx.strokeStyle = 'rgba(0,0,0,0.24)';
+    ctx.lineWidth = band * 0.42;
+    ctx.beginPath();
+    ctx.arc(g.ox, g.oy, g.R + band * 0.26, g.thE, g.thE + g.dth, g.ccw);
+    ctx.stroke();
+    // 两侧发光护栏
+    ctx.strokeStyle = st.rail;
+    ctx.lineWidth = 2.2;
+    for (const rr2 of [g.R - band / 2 + 1.6, g.R + band / 2 - 1.6]) {
+      ctx.beginPath();
+      ctx.arc(g.ox, g.oy, rr2, g.thE, g.thE + g.dth, g.ccw);
+      ctx.stroke();
+    }
+    // 沿弧流动的箭头(用模拟时间驱动,暂停时冻结)
+    const dist = t * b.speed * T;
+    const gapArc = 14;
+    const off = dist % gapArc;
+    const sign = g.ccw ? -1 : 1;
+    ctx.strokeStyle = st.arrow;
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = st.arrow;
+    ctx.shadowBlur = 6;
+    for (let s = off - gapArc; s <= arcLen + gapArc; s += gapArc) {
+      const sc = Math.max(0, Math.min(arcLen, s));
+      const a = g.thE + g.dth * (sc / arcLen);
+      ctx.save();
+      ctx.translate(g.ox + Math.cos(a) * g.R, g.oy + Math.sin(a) * g.R);
+      ctx.rotate(a + sign * Math.PI / 2);   // 切线方向
+      ctx.beginPath();
+      ctx.moveTo(-4, -7.5);
+      ctx.lineTo(3, 0);
+      ctx.lineTo(-4, 7.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 移动的流光点
+    const ls = (dist * 1.7) % arcLen;
+    const la = g.thE + g.dth * (ls / arcLen);
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(g.ox + Math.cos(la) * g.R, g.oy + Math.sin(la) * g.R, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // 左上角等级刻点(1~3 个)
+    ctx.save();
+    ctx.fillStyle = st.arrow;
+    ctx.shadowColor = st.arrow;
+    ctx.shadowBlur = 4;
+    for (let i = 0; i < tier; i++) {
+      ctx.beginPath();
+      ctx.arc(px(b.x) + 8 + i * 4.5, py(b.y) + 8, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawBelt(ctx, b, t, world) {
+    // 转弯格:绘制圆弧转角传送带
+    const corner = getBeltCorner(b, world);
+    if (corner) {
+      drawBeltCorner(ctx, b, t, corner);
+      return;
+    }
     const cx = px(b.x + 0.5);
     const cy = py(b.y + 0.5);
     const tier = b.tier || 1;
@@ -845,8 +965,19 @@
     ctx.restore();
   }
 
-  function drawBeltItems(ctx, b) {
+  function drawBeltItems(ctx, b, world) {
     const d = DIRS[b.dir];
+    // 转弯格:物品沿圆弧路径移动(入口边中点 → 出口边中点,与前后直线传送带无缝衔接)
+    const corner = getBeltCorner(b, world);
+    if (corner) {
+      const g = cornerGeom(b, corner);
+      for (const it of b.items) {
+        const p = Math.max(0, Math.min(1, it.pos));
+        const a = g.thE + g.dth * p;
+        drawItem(ctx, it.id, g.ox + Math.cos(a) * g.R, g.oy + Math.sin(a) * g.R, 12);
+      }
+      return;
+    }
     for (const it of b.items) {
       const wx = b.x + 0.5 + d.x * (it.pos - 0.5);
       const wy = b.y + 0.5 + d.y * (it.pos - 0.5);

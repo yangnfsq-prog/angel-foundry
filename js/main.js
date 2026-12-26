@@ -1210,6 +1210,20 @@
     for (let x = 11; x <= 14; x++) put('belt', x, 11, 0, null, 1);
     for (let x = 11; x <= 14; x++) put('belt', x, 12, 0, null, 2);
     for (let x = 11; x <= 14; x++) put('belt', x, 13, 0, null, 3);
+    // 转角传送带示例(右 → 下 → 左 的 Z 形路线,两个圆弧转角)
+    put('belt', 22, 5, 0, null, 1);
+    put('belt', 23, 5, 0, null, 1);
+    put('belt', 24, 5, 1, null, 2);   // 转角格:从左侧进入,转向下方
+    put('belt', 24, 6, 1, null, 2);
+    put('belt', 24, 7, 2, null, 3);   // 转角格:从上方进入,转向左方
+    put('belt', 23, 7, 2, null, 1);
+    put('belt', 22, 7, 2, null, 1);
+    const lc1 = w.getBuilding(22, 5);
+    const lc2 = w.getBuilding(24, 6);
+    const lc3 = w.getBuilding(23, 7);
+    if (lc1) { sim.beltInsert(lc1, 'goldenTear', 0.2); sim.beltInsert(lc1, 'goldenTear', 0.7); }
+    if (lc2) { sim.beltInsert(lc2, 'holyArmor', 0.15); sim.beltInsert(lc2, 'holyArmor', 0.6); }
+    if (lc3) { sim.beltInsert(lc3, 'seraphEye', 0.25); sim.beltInsert(lc3, 'soulCore', 0.65); }
     const b1 = w.getBuilding(13, 11);
     const b2 = w.getBuilding(13, 12);
     const b3 = w.getBuilding(13, 13);
