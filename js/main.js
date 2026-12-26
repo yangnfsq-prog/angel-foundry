@@ -83,7 +83,8 @@
       selectedCore: false,
       hover: null,        // 鼠标所在格 {x, y}
       drag: null,         // 传送带连铺拖拽 {type:'belt', x, y}
-      rightDrag: false,   // 右键拖拽拆除中
+      rightDrag: false,   // 拆除工具(左键)拖动拆除中
+      rightPending: null, // 鼠标右键按下待抬起确认(未滑动才视为右键单击,避免与浏览器右键手势冲突)
       panMode: false,     // 触屏「移动视图」模式:拖动平移,双指捏合缩放
       fit: null,          // 手机地图显示方式:null=自动(竖屏全览/横屏铺满)、'cover' 铺满、'contain' 全览
       pendingTap: null,   // 选择模式下的触屏手势(轻点选中 / 滑动平移 / 双指缩放)
@@ -220,6 +221,8 @@
     v.ghostGlyph = '';
     v.panMode = false;
     v.pendingTap = null;
+    v.rightPending = null;
+    v.rightDrag = false;
     v.cam.zoom = 1;
     v.cam.x = 0;
     v.cam.y = 0;
@@ -331,6 +334,7 @@
     v.panMode = false;
     v.panDrag = null;
     v.pendingTap = null;
+    v.rightPending = null;
     v.touches.clear();
     v.drag = null;
     v.rightDrag = false;
@@ -350,6 +354,7 @@
     v.tool = null;
     v.drag = null;
     v.rightDrag = false;
+    v.rightPending = null;
     v.panDrag = null;
     v.pendingTap = null;
     v.touches.clear();
@@ -368,6 +373,7 @@
     v.panMode = false;
     v.drag = null;
     v.rightDrag = false;
+    v.rightPending = null;
     v.panDrag = null;
     v.pendingTap = null;
     v.touches.clear();
@@ -609,20 +615,17 @@
     const c = cellFromEvent(e);
     v.hover = (c && w.inBounds(c.x, c.y)) ? c : null;
 
-    // 右键:拆除建筑;点在空地则取消当前工具 / 选择
+    // 右键:先记录按下位置,待抬起且「未滑动」时才执行拆除 / 取消。
+    // (按住右键拖动会触发浏览器的鼠标手势 / 后退等快捷手势,这里不再让右键拖动执行游戏操作)
     if (e.button === 2) {
       e.preventDefault();
-      let removed = false;
-      if (v.hover) removed = demolishAt(v.hover.x, v.hover.y);
-      v.rightDrag = removed;
-      if (!removed) {
-        v.tool = null;
-        v.selected = null;
-        v.selectedCore = false;
-        v.drag = null;
-        updateBuildStates();
-      }
-      refreshInfoPanel();
+      v.rightPending = {
+        id: e.pointerId,
+        sx: e.clientX,
+        sy: e.clientY,
+        cell: v.hover ? { x: v.hover.x, y: v.hover.y } : null,
+      };
+      v.rightDrag = false;
       return;
     }
 
@@ -718,12 +721,20 @@
       return;
     }
 
+    // 鼠标右键按住后移动超过 6px → 视为浏览器右键滑动 / 鼠标手势,取消本次右键操作
+    if (v.rightPending && e.pointerId === v.rightPending.id) {
+      if (Math.hypot(e.clientX - v.rightPending.sx, e.clientY - v.rightPending.sy) > 6) {
+        v.rightPending = null;
+      }
+      return;
+    }
+
     const c = cellFromEvent(e);
     v.hover = (c && w.inBounds(c.x, c.y)) ? c : null;
     // 当前指针是否处于按下状态(用 pointerId 判断,兼容鼠标与触屏)
     const down = (e.pointerId === v.activePointer);
 
-    // 拆除拖拽(鼠标右键拖动,或触屏拆除工具拖动)
+    // 拆除工具拖动拆除(左键 / 触屏)
     if (v.rightDrag && down) {
       if (v.hover && demolishAt(v.hover.x, v.hover.y)) refreshInfoPanel();
       return;
@@ -758,6 +769,23 @@
   function onPointerUp(e) {
     const v = state.view;
     if (e && e.pointerType === 'touch') v.touches.delete(e.pointerId);
+    // 鼠标右键单击(未滑动):拆除建筑,或在空地取消当前工具 / 选择
+    if (v.rightPending && (!e || e.pointerId === v.rightPending.id)) {
+      const rp = v.rightPending;
+      v.rightPending = null;
+      if (rp && e && rp.cell && state.world && state.started && !state.sim.gameOver) {
+        const removed = demolishAt(rp.cell.x, rp.cell.y);
+        if (!removed) {
+          v.tool = null;
+          v.panMode = false;
+          v.selected = null;
+          v.selectedCore = false;
+          v.drag = null;
+          updateBuildStates();
+        }
+        refreshInfoPanel();
+      }
+    }
     // 选择模式触屏轻点:未发生滑动则选中该格建筑 / 核心
     if (v.pendingTap && (!e || e.pointerId === v.pendingTap.id)) {
       const t = v.pendingTap;
