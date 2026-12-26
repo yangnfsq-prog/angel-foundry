@@ -11,7 +11,7 @@
 
   // ---------- 地下隧道自动配对(异形工厂式) ----------
   // 同一直线、同朝向的隧道格按传送方向顺序两两配对:第 1 格 = 入口(in)、第 2 格 = 出口(out),3↔4 …
-  // 配对的两格间隔需为 2~maxSpan 格(中间格不被占用,可放其它传送带/建筑跨线);
+  // 配对的两格间隔需为 1~maxSpan 格(相邻也可配对,拖动连铺即可正常成对;中间格不被占用,可放其它传送带/建筑跨线);
   // 落单或间隔不合法的隧道格返回 null → 暂作普通传送带(接受并向前传递物品)
   function tunnelRole(world, b) {
     if (!b || b.type !== 'tunnel') return null;
@@ -36,7 +36,7 @@
     if (!partner) return null;
     const dist = Math.abs(partner.x - b.x) + Math.abs(partner.y - b.y);
     const maxSpan = (CFG.DEVICES.tunnel && CFG.DEVICES.tunnel.maxSpan) || 8;
-    if (dist < 2 || dist > maxSpan) return null;
+    if (dist < 1 || dist > maxSpan) return null;
     return (idx % 2 === 0) ? 'in' : 'out';
   }
 
@@ -51,7 +51,6 @@
       if (!world.inBounds(x, y)) break;
       const b = world.getBuilding(x, y);
       if (b && b.type === 'tunnel' && b.dir === ent.dir) {
-        if (step < 2) return null;                       // 相邻隧道不配对
         return tunnelRole(world, b) === 'out' ? b : null; // 前方最近的同向隧道格即配对出口
       }
     }
@@ -805,6 +804,16 @@
       this.coreHp = Math.max(0, this.coreHp - dmg);
       this.coreFlash = 0.25;
       if (this.coreHp <= 0) this.gameOver = true;
+    }
+
+    // 仅推进界面类瞬时特效(顶部提示横幅 / 漂浮文字 / 光束弹幕 / 圆环 / 粒子),不推进任何游戏逻辑
+    // 用于暂停 / 结束时让“弹幕”类提示正常淡出消失,而不是冻结在画面上
+    decayUi(dt) {
+      if (this.msgTimer > 0) {
+        this.msgTimer -= dt;
+        if (this.msgTimer <= 0) this.msg = null;
+      }
+      this.updateEffects(dt);
     }
 
     // ---------- 特效 ----------

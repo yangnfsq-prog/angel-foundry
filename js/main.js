@@ -1283,7 +1283,7 @@
     } else if (type === 'extractor') {
       h += '<div class="info-line">采集间隔:' + def.speed + 's · 缓存上限:' + def.buffer + '</div>';
     } else if (type === 'tunnel') {
-      h += '<div class="info-line">像传送带一样点击或拖动放置;同一直线上同向的隧道格<b>自动两两配对</b>:第 1 格入口、第 2 格出口(相隔 2~' + def.maxSpan + ' 格,3↔4 依次配对)</div>';
+      h += '<div class="info-line">像传送带一样点击或拖动放置;同一直线上同向的隧道格<b>自动两两配对</b>:第 1 格入口、第 2 格出口(相隔 1~' + def.maxSpan + ' 格,3↔4 依次配对,拖动连铺即可成对)</div>';
       h += '<div class="info-line dim">物料从地下穿过,中间格不被占用可跨线;落单的隧道格暂作普通传送带(琥珀框提示)</div>';
     } else if (type === 'recycle') {
       h += '<div class="info-line">接收任意原料 / 零件并回收销毁,给堵塞的产线泄流</div>';
@@ -1313,7 +1313,7 @@
       let roleTxt;
       if (role === 'in') roleTxt = '自动配对:<b>入口</b>(物料从这里进入地下,直送同线同向的下一个隧道格)';
       else if (role === 'out') roleTxt = '自动配对:<b>出口</b>(接收同线同向前一个隧道格送来的物料并向前送出)';
-      else roleTxt = '<b>未配对</b> · 暂作普通传送带(在同一行/列沿箭头方向 2~' + (b.def.maxSpan || 8) + ' 格内再放一个同向隧道格即自动配对)';
+      else roleTxt = '<b>未配对</b> · 暂作普通传送带(在同一行/列沿箭头方向 1~' + (b.def.maxSpan || 8) + ' 格内再放一个同向隧道格即自动配对)';
       h += '<div class="info-line">' + roleTxt + '</div>';
       h += '<div class="info-line dim">' + b.def.desc + '</div>';
     } else if (b.type === 'recycle') {
@@ -1640,6 +1640,10 @@
         state.gameOverShown = true;
         showGameOver();
       }
+    } else if (state.started) {
+      // 暂停 / 结算时:只让界面类瞬时特效(提示横幅、漂浮文字、光束弹幕、圆环、粒子)随真实时间淡出消失,
+      // 不推进任何游戏逻辑(避免暂停时“弹幕”冻结在屏幕上不消失)
+      sim.decayUi(Math.min(0.1, Math.max(0, real)));
     }
 
     observeAudioEvents();
