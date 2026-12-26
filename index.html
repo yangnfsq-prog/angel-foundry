@@ -43,6 +43,10 @@
           <button id="btn-speed-2" class="hud-btn speed" type="button">2×</button>
           <button id="btn-speed-3" class="hud-btn speed" type="button">3×</button>
         </div>
+        <div class="sound-ctrl" title="音效开关与总音量">
+          <button id="btn-mute" class="hud-btn sound-btn" type="button" aria-label="总音量开关(静音)" aria-pressed="false">🔊</button>
+          <input id="volume-slider" class="vol-slider" type="range" min="0" max="100" step="1" value="70" aria-label="总音量">
+        </div>
         <button id="btn-restart" class="hud-btn" type="button">↺ 重开</button>
       </div>
     </header>
@@ -108,6 +112,7 @@
   <script src="js/world.js"></script>
   <script src="js/simulation.js"></script>
   <script src="js/icons.js"></script>
+  <script src="js/audio.js"></script>
   <script src="js/render.js"></script>
   <script src="js/main.js"></script>
 </body>

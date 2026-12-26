@@ -148,6 +148,27 @@ body {
 .speed-group { display: flex; gap: 3px; }
 .speed-group .hud-btn { padding: 6px 8px; }
 
+/* 音效控制:静音按钮 + 总音量滑块 */
+.sound-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 3px;
+  border: 1px solid rgba(130, 160, 255, 0.32);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.sound-btn { padding: 5px 7px; min-height: 28px; line-height: 1; }
+.sound-btn.muted { border-color: rgba(255, 107, 125, 0.65); background: rgba(255, 107, 125, 0.14); }
+.vol-slider {
+  width: 62px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--blue);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
 /* ============ 主区域 ============ */
 main { flex: 1; display: flex; min-height: 0; }
 #stage {
@@ -553,6 +574,9 @@ body.modal-open .touch-float { display: none !important; }
   .hp-bar { width: 56px; height: 8px; }
   .hud-buttons { gap: 4px; margin-left: auto; }
   .hud-btn { padding: 7px 8px; font-size: 12px; min-height: 34px; touch-action: manipulation; }
+  .sound-ctrl { padding: 1px 5px 1px 2px; gap: 3px; }
+  .sound-btn { min-height: 30px; padding: 4px 6px; }
+  .vol-slider { width: 50px; }
 
   main { flex: 1 1 auto; min-height: 0; position: relative; display: block; }
   #stage { position: absolute; inset: 0; padding: 4px 4px 0; display: flex; align-items: center; justify-content: center; }
@@ -684,6 +708,7 @@ body.modal-open .touch-float { display: none !important; }
   .stat-main b { font-size: 15px; }
   .hp-bar { width: 44px; }
   .hud-btn { padding: 6px 7px; font-size: 11px; min-height: 32px; }
+  .vol-slider { width: 42px; }
   .touch-float .tb-btn { width: 46px; min-height: 38px; }
 }
 

@@ -56,6 +56,10 @@
   const tfToggle = document.getElementById('tf-toggle');
   const stageEl = document.getElementById('stage');
   const wrapEl = document.getElementById('stage-wrap');
+  // 音效(Web Audio 合成,见 js/audio.js)与总音量 / 静音控件
+  const audio = new G.AudioFX();
+  const btnMute = document.getElementById('btn-mute');
+  const volSlider = document.getElementById('volume-slider');
 
   // ---------- 游戏状态 ----------
   const state = {
@@ -94,6 +98,72 @@
       ghostGlyph: '',
     },
   };
+
+  // ---------- 音效观察(只读检测状态变化来触发音效,不修改任何游戏数据) ----------
+  const ANGEL_BEAM_COLORS = new Set(Object.keys(CFG.ANGELS).map((k) => CFG.ANGELS[k].beamColor));
+  let audioObs = { wave: 0, kills: 0, seenBeams: new WeakSet(), produced: new Map() };
+
+  function resetAudioObs() {
+    audioObs = { wave: 0, kills: 0, seenBeams: new WeakSet(), produced: new Map() };
+  }
+
+  // 音效控件 UI 刷新(静音按钮图标、音量滑块)
+  function refreshAudioUI() {
+    if (btnMute) {
+      btnMute.textContent = audio.enabled ? '🔊' : '🔇';
+      btnMute.classList.toggle('muted', !audio.enabled);
+      btnMute.setAttribute('aria-pressed', String(!audio.enabled));
+    }
+    if (volSlider) {
+      const v = Math.round(audio.volume * 100);
+      if (Number(volSlider.value) !== v) volSlider.value = String(v);
+    }
+  }
+
+  function observeAudioEvents() {
+    const sim = state.sim;
+    const w = state.world;
+    if (!sim || !w) return;
+    if (!state.started) { audio.setHum(false); return; }
+    const obs = audioObs;
+    // 敌方波次来袭 → 警报
+    if (sim.wave !== obs.wave) {
+      obs.wave = sim.wave;
+      if (sim.phase === 'spawning') audio.alarm();
+    }
+    // 敌人被击毁 → 噪声爆裂
+    if (sim.kills > obs.kills) {
+      obs.kills = sim.kills;
+      audio.kill();
+    }
+    // 天使发射圣光 → 扫频(按光束颜色识别天使光束)
+    for (let i = 0; i < sim.beams.length; i++) {
+      const bm = sim.beams[i];
+      if (obs.seenBeams.has(bm)) continue;
+      obs.seenBeams.add(bm);
+      if (ANGEL_BEAM_COLORS.has(bm.color)) audio.beam();
+    }
+    // 铸造完成 → 上行和弦;并统计是否有设备在采料/生产(驱动低频嗡嗡声)
+    let working = false;
+    w.buildings.forEach((b) => {
+      if (b.type === 'extractor') {
+        if (b.working || b.buffer.length > 0) working = true;
+        return;
+      }
+      if (b.type === 'belt') return;
+      if (b.working || b.crafting) working = true;
+      if (typeof b.produced === 'number') {
+        const prev = obs.produced.get(b.id) || 0;
+        if (b.produced > prev) {
+          obs.produced.set(b.id, b.produced);
+          if (b.type === 'foundry') audio.foundryDone();
+        } else if (prev === 0) {
+          obs.produced.set(b.id, 0);
+        }
+      }
+    });
+    audio.setHum(working && !state.paused && !sim.gameOver);
+  }
 
   // ---------- 小工具 ----------
   function setText(id, text) {
@@ -153,6 +223,8 @@
     v.activePointer = null;
     v.activeButton = 0;
     clampCamera();
+    resetAudioObs();
+    audio.setHum(false);
     state.paused = false;
     state.speed = 1;
     state.acc = 0;
@@ -194,6 +266,7 @@
     }
     sim.spend(cost);
     const b = w.createBuilding(type, x, y, dir, recipeId);
+    audio.build();
     if (type === 'belt') {
       b.tier = beltTier;
       b.speed = CFG.BELT_LEVELS[beltTier - 1].speed;
@@ -208,6 +281,7 @@
     if (!b) return false;
     if (zombieSelected(b)) state.view.selected = null;
     w.removeBuilding(x, y);
+    audio.demolish();
     const refund = Math.floor(b.def.cost * CFG.REFUND_RATE);
     sim.addFaith(refund);
     sim.addFloatText(x + 0.5, y + 0.3, '+' + refund + ' 返还', '#b8e986');
@@ -244,6 +318,7 @@
 
   // ---------- 工具选择 ----------
   function selectTool(type) {
+    audio.click();
     const v = state.view;
     v.tool = (v.tool === type) ? null : type;
     v.panMode = false;
@@ -647,6 +722,7 @@
   }
 
   function startGame() {
+    audio.ensure();          // 用户点击「开始铸造」,在用户手势中初始化 AudioContext
     state.started = true;
     hideOverlay();
     updateHud();
@@ -1069,6 +1145,38 @@
     // 禁止 iOS 双指缩放页面
     document.addEventListener('gesturestart', (e) => e.preventDefault());
 
+    // ---------- 音效:控件与全局触发 ----------
+    // 静音按钮(总开关)
+    if (btnMute) {
+      btnMute.addEventListener('click', () => {
+        audio.ensure();
+        audio.toggleMute();
+        refreshAudioUI();
+      });
+    }
+    // 总音量滑块
+    if (volSlider) {
+      volSlider.addEventListener('input', () => {
+        audio.ensure();
+        audio.setVolume(Number(volSlider.value) / 100);
+        refreshAudioUI();
+      });
+    }
+    // 用户首次点击 / 触摸 / 按键时初始化 AudioContext(浏览器的用户手势要求)
+    document.addEventListener('pointerdown', () => audio.ensure(), { capture: true });
+    document.addEventListener('keydown', () => audio.ensure(), { capture: true });
+    // 按钮点击 → 短促方波
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest && e.target.closest('button');
+      if (btn) audio.click();
+    });
+    // 按钮悬停 → 极轻提示音(仅鼠标 / 触控笔,触屏不响)
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType === 'touch') return;
+      const el = e.target.closest && e.target.closest('button');
+      if (el) audio.hover();
+    });
+
     // 覆盖层按钮(欢迎 / 重开)
     overlay.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
@@ -1135,6 +1243,7 @@
       }
     }
 
+    observeAudioEvents();
     updateGhostInfo();
     state.renderer.draw(sim, state.view, ts / 1000);
     updateHud();
@@ -1289,6 +1398,7 @@
       showWelcome();
     }
     updateHud();
+    refreshAudioUI();
     requestAnimationFrame(frame);
   }
 
