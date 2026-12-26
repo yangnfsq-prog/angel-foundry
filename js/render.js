@@ -1331,6 +1331,121 @@
         ctx.fill();
         break;
       }
+      case 'featherCore': {
+        // 羽核:淡蓝光球 + 双翼
+        const fg = ctx.createRadialGradient(0, 0, 1, 0, 0, r);
+        fg.addColorStop(0, '#ffffff');
+        fg.addColorStop(0.5, item.color);
+        fg.addColorStop(1, item.dark);
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = ol;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        for (const s of [-1, 1]) {
+          ctx.beginPath();
+          ctx.ellipse(s * r * 0.72, -r * 0.1, r * 0.42, r * 0.2, s * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+      case 'boneCore': {
+        // 骨核:象牙光球 + 交叉骨纹
+        const bg = ctx.createRadialGradient(0, 0, 1, 0, 0, r);
+        bg.addColorStop(0, '#ffffff');
+        bg.addColorStop(0.5, item.color);
+        bg.addColorStop(1, item.dark);
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = ol;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.strokeStyle = '#6a5a2e';
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.45, -r * 0.45);
+        ctx.lineTo(r * 0.45, r * 0.45);
+        ctx.moveTo(r * 0.45, -r * 0.45);
+        ctx.lineTo(-r * 0.45, r * 0.45);
+        ctx.stroke();
+        break;
+      }
+      case 'pupilCore': {
+        // 瞳核:炽橙竖瞳球
+        const pg = ctx.createRadialGradient(0, 0, 1, 0, 0, r);
+        pg.addColorStop(0, '#fff2e0');
+        pg.addColorStop(0.55, item.color);
+        pg.addColorStop(1, item.dark);
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = ol;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = '#2a0d08';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 0.22, r * 0.62, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.beginPath();
+        ctx.arc(-r * 0.3, -r * 0.3, r * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case 'myriadEyeCore': {
+        // 万瞳核:紫色光球 + 三只小眼
+        const mg = ctx.createRadialGradient(0, 0, 1, 0, 0, r);
+        mg.addColorStop(0, '#f8e8ff');
+        mg.addColorStop(0.55, item.color);
+        mg.addColorStop(1, item.dark);
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = ol;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        for (const p of [[0, -r * 0.3], [-r * 0.36, r * 0.28], [r * 0.36, r * 0.28]]) {
+          ctx.fillStyle = '#fff6ea';
+          ctx.beginPath();
+          ctx.ellipse(p[0], p[1], r * 0.24, r * 0.17, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#6a2a8a';
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], r * 0.09, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+      case 'geoCore': {
+        // 几何核:金色菱形 + 内嵌正方形
+        ctx.fillStyle = item.dark;
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 1.05);
+        ctx.lineTo(r * 1.05, 0);
+        ctx.lineTo(0, r * 1.05);
+        ctx.lineTo(-r * 1.05, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#fff6dc';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(-r * 0.42, -r * 0.42, r * 0.84, r * 0.84);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
       default: {
         ctx.fillStyle = item.color;
         ctx.beginPath();

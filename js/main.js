@@ -1013,6 +1013,7 @@
     const groups = [
       { title: '原料 → 基础中间件', ids: ['halo', 'soulCore', 'wings', 'skeleton'] },
       { title: '第二阶段:进阶中间件', ids: ['radiance', 'greaterWings', 'seraphEye', 'holyArmor', 'rune'] },
+      { title: '核心配件(每个天使需对应核心 ×1)', ids: ['featherCore', 'boneCore', 'pupilCore', 'myriadEyeCore', 'geoCore'] },
       { title: '最终铸造(T1 ~ T5)', ids: ['seraphT1', 'guardianT2', 'seraphT3', 'seraphT4', 'metatronT5'] },
     ];
     let h = '';
@@ -1420,7 +1421,7 @@
     const put = (type, x, y, dir, rid) => placeBuilding(type, x, y, dir, rid);
     put('foundry', 19, 9, 0, 'seraphT1');
     put('furnace', 19, 8, 1, 'halo');
-    put('furnace', 19, 10, 3, 'soulCore');
+    put('wingMachine', 19, 10, 3, 'featherCore');   // 核心配件:羽核(T1 侍天使所需)
     put('wingMachine', 18, 9, 0, 'wings');
     put('boneAltar', 20, 9, 2, 'skeleton');
     for (let x = 13; x <= 17; x++) put('belt', x, 9, 0);
@@ -1433,7 +1434,7 @@
       }
     };
     feed(19, 8, [['lightDust', 2], ['goldenTear', 1], ['lightDust', 2], ['goldenTear', 1]]);
-    feed(19, 10, [['holyBlood', 2], ['communionBread', 1], ['holyBlood', 2], ['communionBread', 1]]);
+    feed(19, 10, [['cloudCotton', 3], ['lightDust', 2], ['cloudCotton', 3], ['lightDust', 2]]);
     feed(18, 9, [['cloudCotton', 2], ['holyOil', 1], ['cloudCotton', 2], ['holyOil', 1]]);
     feed(20, 9, [['priestBone', 2], ['sinAsh', 1], ['priestBone', 2], ['sinAsh', 1]]);
     // 传送带上摆一些物品
@@ -1507,7 +1508,7 @@
     feed(18, 9, [['sinAsh', 2], ['communionBread', 1], ['halo', 1]]);
     feed(17, 10, [['lightDust', 3], ['goldenTear', 2]]);
     feed(15, 9, [['wings', 2], ['holyOil', 1], ['lightDust', 1]]);
-    feed(17, 9, [['greaterWings', 3], ['holyArmor', 2], ['seraphEye', 2], ['rune', 2], ['radiance', 2], ['soulCore', 3]]);
+    feed(17, 9, [['greaterWings', 3], ['holyArmor', 2], ['seraphEye', 2], ['rune', 2], ['radiance', 2], ['geoCore', 1]]);
     // 各阶天使 + 两名残次品
     sim.spawnAngel('angel_t1', 25.5, 3.5);
     sim.spawnAngel('angel_t2', 26.0, 6.5);
