@@ -30,6 +30,61 @@
     { base: '#2a1440', edge: 'rgba(255,190,90,0.65)', rail: 'rgba(255,190,90,0.75)', arrow: '#ffbe5a' },
   ];
 
+  // ---------- 素材图(assets/*.png):优先用 drawImage 绘制,缺失或加载失败时回退到代码绘制 ----------
+  // 键名与建筑 / 天使 / 敌人类型对应;文件缺失时 getSprite 返回 null,绘制处自动走原有代码分支
+  const SPRITES = {
+    extractor: 'building_quarry.png',
+    furnace: 'building_furnace.png',
+    wingMachine: 'building_wing.png',
+    eyeInfuser: 'building_eye.png',
+    boneAltar: 'building_altar.png',
+    armorForge: 'building_armor.png',
+    runePress: 'building_rune.png',
+    angel_t2: 'angel_guardian.png',
+    angel_t3: 'angel_seraph.png',
+    angel_t4: 'angel_multieye.png',
+    tank: 'enemy_tank.png',
+    p51: 'enemy_plane.png',
+    bomber: 'enemy_plane.png',
+    infantry: 'enemy_infantry.png',
+    background: 'background.png',
+  };
+  // 素材底部带有小水印条,绘制时裁掉底部一部分(只裁剪显示,不改动素材文件)
+  const SPRITE_CROP = 0.84;   // 精灵图保留上方 84%
+  const BG_CROP = 0.95;       // 背景图保留上方 95%(去掉右下角 logo 条)
+
+  const SPRITE_CACHE = {};
+  // 懒加载 + 缓存:返回已加载完成的 Image;加载中/失败返回 null(调用处回退到代码绘制)
+  function getSprite(file) {
+    if (!file) return null;
+    let e = SPRITE_CACHE[file];
+    if (!e) {
+      e = { img: new Image(), status: 'loading' };
+      e.img.onload = function () { e.status = (e.img.naturalWidth > 0) ? 'loaded' : 'error'; };
+      e.img.onerror = function () { e.status = 'error'; };
+      e.img.src = 'assets/' + file;
+      SPRITE_CACHE[file] = e;
+    }
+    return e.status === 'loaded' ? e.img : null;
+  }
+
+  // 在当前坐标原点居中绘制素材图(可裁剪底部水印、可选水平翻转 / 圆角 / 透明度)
+  function drawSprite(ctx, img, size, opts) {
+    opts = opts || {};
+    const sw = img.naturalWidth || 64;
+    const sh = (img.naturalHeight || 64) * (opts.crop || SPRITE_CROP);
+    const dh = size * (sh / sw);
+    ctx.save();
+    if (opts.flipX) ctx.scale(-1, 1);
+    if (opts.alpha != null) ctx.globalAlpha = opts.alpha;
+    if (opts.radius) {
+      rr(ctx, -size / 2, -dh / 2, size, dh, opts.radius);
+      ctx.clip();
+    }
+    ctx.drawImage(img, 0, 0, sw, sh, -size / 2, -dh / 2, size, dh);
+    ctx.restore();
+  }
+
   // ============ 通用工具 ============
   // 圆角矩形路径
   function rr(ctx, x, y, w, h, r) {
@@ -157,6 +212,8 @@
       this.fx = [];
       this.producedSeen = {};
       this.lastNow = 0;
+      // 预加载全部素材;缺失或加载失败的素材会在绘制时自动回退到代码绘制
+      for (const key in SPRITES) getSprite(SPRITES[key]);
     }
 
     setWorld(world) {
@@ -193,11 +250,11 @@
       rr(c, M + 10, M + 14, PW, PH, 20);
       c.fill();
 
-      // 半透明星空玻璃平台(深蓝紫,透出背后的星云与星光)
+      // 半透明玻璃平台(深蓝紫,透出背后的云海与星光)
       const grad = c.createLinearGradient(0, M, 0, M + PH);
-      grad.addColorStop(0, 'rgba(16,20,64,0.72)');
-      grad.addColorStop(0.5, 'rgba(24,20,74,0.64)');
-      grad.addColorStop(1, 'rgba(34,22,84,0.70)');
+      grad.addColorStop(0, 'rgba(16,22,68,0.64)');
+      grad.addColorStop(0.5, 'rgba(24,20,76,0.56)');
+      grad.addColorStop(1, 'rgba(34,22,86,0.62)');
       rr(c, M, M, PW, PH, 18);
       c.fillStyle = grad;
       c.fill();
@@ -372,21 +429,38 @@
 
     // 深蓝紫星空 + 星云 + 闪烁星星 + 流星 + 云海
     drawSky(ctx, now) {
-      const g = ctx.createLinearGradient(0, 0, 0, H);
-      g.addColorStop(0, '#04061a');
-      g.addColorStop(0.42, '#0b0f36');
-      g.addColorStop(0.78, '#1c1552');
-      g.addColorStop(1, '#38287a');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, W, H);
-
-      // 星云
-      for (const nb of this.nebulas) {
-        const rg = ctx.createRadialGradient(nb.x, nb.y, 4, nb.x, nb.y, nb.r);
-        rg.addColorStop(0, nb.color);
-        rg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = rg;
-        ctx.fillRect(nb.x - nb.r, nb.y - nb.r, nb.r * 2, nb.r * 2);
+      const bg = getSprite(SPRITES.background);
+      if (bg) {
+        // 优先使用素材背景 assets/background.png:裁掉底部 logo 条后按 cover 方式铺满
+        const sw = bg.naturalWidth || 512;
+        const sh = (bg.naturalHeight || 512) * BG_CROP;
+        const sc = Math.max(W / sw, H / sh);
+        const dw = sw * sc;
+        const dh = sh * sc;
+        ctx.drawImage(bg, 0, 0, sw, sh, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        // 轻度深蓝紫罩色:让云海素材清晰可见,同时保证网格、图标与粒子对比度
+        const tint = ctx.createLinearGradient(0, 0, 0, H);
+        tint.addColorStop(0, 'rgba(4,8,34,0.46)');
+        tint.addColorStop(0.5, 'rgba(16,14,66,0.24)');
+        tint.addColorStop(1, 'rgba(36,24,96,0.34)');
+        ctx.fillStyle = tint;
+        ctx.fillRect(0, 0, W, H);
+      } else {
+        // 回退:代码绘制的星空渐变 + 星云
+        const g = ctx.createLinearGradient(0, 0, 0, H);
+        g.addColorStop(0, '#04061a');
+        g.addColorStop(0.42, '#0b0f36');
+        g.addColorStop(0.78, '#1c1552');
+        g.addColorStop(1, '#38287a');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, H);
+        for (const nb of this.nebulas) {
+          const rg = ctx.createRadialGradient(nb.x, nb.y, 4, nb.x, nb.y, nb.r);
+          rg.addColorStop(0, nb.color);
+          rg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = rg;
+          ctx.fillRect(nb.x - nb.r, nb.y - nb.r, nb.r * 2, nb.r * 2);
+        }
       }
 
       // 星星(闪烁)
@@ -1178,9 +1252,18 @@
     }
     ctx.stroke();
     ctx.shadowBlur = 0;
-    // 钻机图标(工作时轻微震动)
-    const jig = state === 'working' ? Math.sin(t * 38 + b.id) * 0.8 : 0;
-    drawIcon(ctx, 'extractor', 0, jig, 30, iconColor('extractor'), { glow: state === 'working' ? 6 + pulse * 4 : 0 });
+    // 优先绘制素材图(assets/building_quarry.png),缺失或加载失败时回退到钻机 SVG 图标
+    const quarrySprite = getSprite(SPRITES.extractor);
+    if (quarrySprite) {
+      ctx.save();
+      if (state === 'working') { ctx.shadowColor = glowCol; ctx.shadowBlur = 6 + pulse * 5; }
+      drawSprite(ctx, quarrySprite, 36, { radius: 8, alpha: state === 'starved' ? 0.42 : null });
+      ctx.restore();
+    } else {
+      // 钻机图标(工作时轻微震动)
+      const jig = state === 'working' ? Math.sin(t * 38 + b.id) * 0.8 : 0;
+      drawIcon(ctx, 'extractor', 0, jig, 30, iconColor('extractor'), { glow: state === 'working' ? 6 + pulse * 4 : 0 });
+    }
     // 矿点颜色角标(左下角)
     if (res) {
       ctx.beginPath();
@@ -1287,11 +1370,19 @@
       rr(ctx, -T / 2 + 4, -T / 2 + 4, T - 8, T - 8, 10);
       ctx.fill();
     }
-    // SVG 轮廓图标
-    ctx.save();
-    if (state === 'starved') ctx.globalAlpha = 0.42;
-    drawIcon(ctx, b.type, 0, 0, 30, iconColor(b.type), { glow: state === 'working' ? 6 + pulse * 5 : 0 });
-    ctx.restore();
+    // 优先绘制素材图(assets/building_*.png),缺失或加载失败时回退到 SVG 轮廓图标
+    const sprite = getSprite(SPRITES[b.type]);
+    if (sprite) {
+      ctx.save();
+      if (state === 'working') { ctx.shadowColor = st.glow; ctx.shadowBlur = 6 + pulse * 5; }
+      drawSprite(ctx, sprite, 36, { radius: 8, alpha: state === 'starved' ? 0.42 : null });
+      ctx.restore();
+    } else {
+      ctx.save();
+      if (state === 'starved') ctx.globalAlpha = 0.42;
+      drawIcon(ctx, b.type, 0, 0, 30, iconColor(b.type), { glow: state === 'working' ? 6 + pulse * 5 : 0 });
+      ctx.restore();
+    }
     // 输出方向箭头
     ctx.save();
     ctx.rotate(ang);
@@ -1822,7 +1913,22 @@
     ctx.save();
     ctx.scale(scale, scale);
     const flap = Math.sin(now * 7 + a.id * 1.7) * 0.22;
-    if (tier === 1) drawAngelT1(ctx, a, now, defect, flap);
+    // 优先绘制素材图(angel_guardian / angel_seraph / angel_multieye),缺失或加载失败时回退到代码绘制
+    const angelSprite = getSprite(SPRITES[a.type]);
+    if (angelSprite) {
+      drawSprite(ctx, angelSprite, 40, { radius: 10 });
+      if (defect) {
+        // 残次天使:叠加抖动的紫色故障条纹
+        ctx.save();
+        ctx.globalAlpha = 0.45 + 0.25 * Math.sin(now * 18 + a.defectSeed * 30);
+        ctx.fillStyle = '#8b4bc0';
+        for (let k = 0; k < 3; k++) {
+          const gy = -13 + k * 11 + Math.sin(now * 9 + k * 2 + a.id) * 2.5;
+          ctx.fillRect(-16, gy, 32, 2.4);
+        }
+        ctx.restore();
+      }
+    } else if (tier === 1) drawAngelT1(ctx, a, now, defect, flap);
     else if (tier === 2) drawAngelT2(ctx, a, now, defect, flap);
     else if (tier === 3) drawAngelT3(ctx, a, now, defect, flap);
     else if (tier === 4) drawAngelT4(ctx, a, now, defect, flap);
@@ -2289,7 +2395,13 @@
     }
     ctx.translate(gx, gy - (flying ? 10 : 0));
 
-    if (e.type === 'tank') drawTank(ctx, e);
+    // 优先绘制素材图(坦克 / 步兵 / 战斗机),缺失或加载失败时回退到代码绘制
+    const enemySprite = getSprite(SPRITES[e.type]);
+    const flipX = Math.cos(e.face) < 0;
+    if (enemySprite) {
+      const size = e.type === 'tank' ? 46 : e.type === 'infantry' ? 34 : e.type === 'bomber' ? 62 : 42;
+      drawSprite(ctx, enemySprite, size, { flipX: flipX, radius: 7 });
+    } else if (e.type === 'tank') drawTank(ctx, e);
     else if (e.type === 'infantry') drawInfantry(ctx, e);
     else if (e.type === 'aaGun') drawAaGun(ctx, e);
     else if (e.type === 'radar') drawRadar(ctx, e, now);
