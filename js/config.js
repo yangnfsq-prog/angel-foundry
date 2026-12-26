@@ -293,7 +293,7 @@
   };
 
   // 初始信仰配额
-  const START_FAITH = 400;
+  const START_FAITH = 1000;
   // 拆除返还比例
   const REFUND_RATE = 0.5;
 
