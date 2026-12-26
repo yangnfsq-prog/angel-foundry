@@ -10,18 +10,20 @@
 </head>
 <body>
   <div id="app">
-    <!-- 顶部 HUD -->
+    <!-- 顶部 HUD:深色半透明分组面板 -->
     <header id="hud">
       <div class="brand">
         <span class="brand-mark">✦</span>
         <span class="brand-name">炽天工坊</span>
         <span class="brand-sub">ANGEL FOUNDRY</span>
       </div>
-      <div class="stats">
-        <div class="stat"><span class="stat-label">信仰配额</span><b id="hud-faith" class="gold">400</b></div>
+      <div class="hud-group hud-resources">
+        <div class="stat stat-main"><span class="stat-label">信仰</span><b id="hud-faith" class="gold">400</b></div>
         <div class="stat"><span class="stat-label">波次</span><b id="hud-wave">准备中</b></div>
         <div class="stat"><span class="stat-label">敌人</span><b id="hud-enemies" class="red">0</b></div>
-        <div class="stat"><span class="stat-label">侍天使</span><b id="hud-angels" class="cyan">0</b></div>
+        <div class="stat"><span class="stat-label">天使</span><b id="hud-angels" class="cyan">0</b></div>
+      </div>
+      <div class="hud-group hud-bars">
         <div class="stat hp-stat">
           <span class="stat-label">工厂生命</span>
           <div class="hp-bar"><i id="hud-hp-bar"></i></div>
@@ -68,17 +70,16 @@
           <summary><i>✦</i> 配方速查</summary>
           <div id="recipe-list"></div>
         </details>
-        <section class="panel help-panel">
-          <h2><i>✦</i> 操作</h2>
+        <details class="panel help-panel">
+          <summary><i>✦</i> 操作说明</summary>
           <ul class="help-list">
-            <li><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd><kbd>U</kbd><kbd>I</kbd><kbd>O</kbd><kbd>Y</kbd> 选择建筑</li>
-            <li><kbd>W</kbd> 传送带可切换 T1/T2/T3 三级速度,点击低等级传送带升级</li>
-            <li><kbd>左键</kbd> 建造 / 选中 · 拖动连铺传送带</li>
-            <li><kbd>右键</kbd> 拆除建筑,空地右键取消工具</li>
-            <li><kbd>F</kbd> 或 <kbd>滚轮</kbd> 旋转朝向</li>
-            <li><kbd>空格</kbd> 暂停 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切换速度</li>
+            <li><span class="hk"><kbd>Q</kbd>采料机 <kbd>W</kbd>传送带 <kbd>E</kbd>熔炉 <kbd>R</kbd>铸翼机 <kbd>T</kbd>祭骨台</span></li>
+            <li><span class="hk"><kbd>U</kbd>灌注机 <kbd>I</kbd>锻造台 <kbd>O</kbd>压印机 <kbd>Y</kbd>铸造台</span></li>
+            <li><kbd>左键</kbd> 建造 / 选中 · 拖动连铺 · <kbd>右键</kbd> 拆除 / 取消</li>
+            <li><kbd>F</kbd> / 滚轮 旋转 · <kbd>空格</kbd> 暂停 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 调速</li>
+            <li class="dim">传送带可选 T1 / T2 / T3,点击旧传送带升级</li>
           </ul>
-        </section>
+        </details>
       </aside>
     </main>
   </div>
@@ -86,6 +87,7 @@
   <script src="js/config.js"></script>
   <script src="js/world.js"></script>
   <script src="js/simulation.js"></script>
+  <script src="js/icons.js"></script>
   <script src="js/render.js"></script>
   <script src="js/main.js"></script>
 </body>

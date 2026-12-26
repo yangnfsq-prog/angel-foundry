@@ -6,11 +6,24 @@
   const T = CFG.TILE;
   const M = CFG.MARGIN;
 
-  // 设备在界面上的字徽
-  const DEVICE_GLYPH = {
-    extractor: '采', belt: '带', furnace: '炉', wingMachine: '翼', boneAltar: '骨',
-    eyeInfuser: '眼', armorForge: '甲', runePress: '符', foundry: '铸',
-  };
+  // SVG 轮廓图标(与画布共用 js/icons.js 中的路径与配色)
+  function iconColor(type) {
+    return (G.ICON_COLORS && G.ICON_COLORS[type]) || '#ffe27a';
+  }
+  function iconSvg(type, cls) {
+    const ic = G.GAME_ICONS && G.GAME_ICONS[type];
+    if (!ic) return '';
+    let inner = '';
+    for (const d of ic.fills) inner += '<path d="' + d + '" fill="currentColor" fill-rule="evenodd"/>';
+    for (const ln of (ic.lines || [])) {
+      inner += '<path d="' + ln.d + '" fill="none" stroke="' + (ln.cut ? 'rgba(7,9,26,0.8)' : 'currentColor') +
+        '" stroke-width="' + ln.w + '" stroke-linecap="round" stroke-linejoin="round"/>';
+    }
+    for (const c of (ic.circles || [])) {
+      inner += '<circle cx="' + c[0] + '" cy="' + c[1] + '" r="' + c[2] + '" fill="currentColor"/>';
+    }
+    return '<svg class="icon-svg ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + inner + '</svg>';
+  }
 
   // ---------- DOM 引用 ----------
   const canvas = document.getElementById('game');
@@ -194,7 +207,7 @@
       else if (existing.type === 'belt') ok = true;
     }
     v.canPlace = ok;
-    v.ghostGlyph = DEVICE_GLYPH[v.tool] || '';
+    v.ghostGlyph = '';
   }
 
   // ---------- 工具选择 ----------
@@ -518,7 +531,7 @@
       btn.dataset.tool = type;
       const sub = def.category + ((def.recipes && def.recipes.length > 1) ? ' · 双配方' : '');
       btn.innerHTML =
-        '<span class="b-glyph g-' + type + '">' + DEVICE_GLYPH[type] + '</span>' +
+        '<span class="b-glyph" style="color:' + iconColor(type) + '">' + iconSvg(type) + '</span>' +
         '<span class="b-text"><span class="b-name">' + def.name + '</span><span class="b-desc">' + sub + '</span></span>' +
         '<span class="b-cost"><i>✦</i>' + def.cost + '</span>' +
         '<kbd class="b-key">' + def.hotkey + '</kbd>';
@@ -577,7 +590,7 @@
 
   function toolInfoHtml(type) {
     const def = CFG.DEVICES[type];
-    let h = '<div class="info-title">' + def.name + '<span class="tag">' + def.category + '</span></div>';
+    let h = '<div class="info-title"><span class="t-icon" style="color:' + iconColor(type) + '">' + iconSvg(type) + '</span>' + def.name + '<span class="tag">' + def.category + '</span></div>';
     h += '<div class="info-line">造价:<b class="cost">✦ ' + def.cost + '</b> 信仰 · 快捷键 <kbd>' + def.hotkey + '</kbd></div>';
     h += '<div class="info-line dim">' + def.desc + '</div>';
     if (def.recipes && def.recipes.length > 1) {
@@ -603,24 +616,22 @@
   }
 
   function buildingInfoHtml(b) {
-    let h = '<div class="info-title">' + b.def.name + '<span class="info-coord">(' + (b.x + 1) + ', ' + (b.y + 1) + ')</span></div>';
-    h += '<div class="info-line">朝向:' + CFG.DIRS[b.dir].name + '(箭头方向为输出口)</div>';
+    let h = '<div class="info-title"><span class="t-icon" style="color:' + iconColor(b.type) + '">' + iconSvg(b.type) + '</span>' +
+      b.def.name + '<span class="info-coord">(' + (b.x + 1) + ', ' + (b.y + 1) + ')</span><span class="tag">' + CFG.DIRS[b.dir].name + '</span></div>';
     if (b.type === 'extractor') {
       const res = CFG.RESOURCES[b.resource];
-      if (res) h += '<div class="info-line">产出:<span class="dot" style="background:' + res.color + '"></span> ' + res.name + '</div>';
-      h += '<div class="info-line">缓存:' + b.buffer.length + ' / ' + b.def.buffer + '</div>';
+      if (res) h += '<div class="info-line"><span class="dot" style="background:' + res.color + '"></span> 产出 ' + res.name + ' · 缓存 ' + b.buffer.length + '/' + b.def.buffer + '</div>';
       h += '<div class="info-line dim">' + b.def.desc + '</div>';
     } else if (b.type === 'belt') {
       const lv = CFG.BELT_LEVELS[b.tier - 1] || CFG.BELT_LEVELS[0];
-      h += '<div class="info-line">等级:T' + lv.level + ' ' + lv.name + ' · 速度 ' + b.speed + ' 格/秒</div>';
+      h += '<div class="info-line">T' + lv.level + ' ' + lv.name + ' · ' + b.speed + ' 格/秒</div>';
       const names = b.items.map((it) => CFG.ITEMS[it.id].name);
-      h += '<div class="info-line">携带物品:' + (names.length ? names.join('、') : '空') + '</div>';
-      h += '<div class="info-line dim">' + b.def.desc + '</div>';
+      h += '<div class="info-line dim">携带:' + (names.length ? names.join('、') : '空') + '</div>';
     } else {
       const r = CFG.RECIPES[b.recipeId];
       if (!r) return h;
       h += recipeButtonsHtml(b.type, b.recipeId, 'switch-recipe');
-      h += '<div class="buf-title">输入缓存(上限 ' + CFG.INPUT_CAP + ')</div>';
+      h += '<div class="buf-title">原料缓存</div>';
       for (const k in r.inputs) {
         const cur = b.inputs[k] || 0;
         const need = r.inputs[k];
@@ -632,10 +643,6 @@
           '<span class="buf-num">' + cur + '/' + CFG.INPUT_CAP + '</span>' +
           '<span class="buf-need">需' + need + '</span></div>';
       }
-      if (b.outputId) {
-        const outItem = CFG.ITEMS[b.outputId];
-        h += '<div class="info-line">产出缓存:' + outItem.name + ' ' + (b.output[b.outputId] || 0) + ' / ' + CFG.OUTPUT_CAP + '</div>';
-      }
       // 状态
       let st;
       if (b.crafting) {
@@ -645,29 +652,27 @@
         for (const k in r.inputs) {
           if ((b.inputs[k] || 0) < r.inputs[k]) { missing = true; break; }
         }
-        if (missing) st = '等待原料';
-        else if (b.outputId && (b.output[b.outputId] || 0) >= CFG.OUTPUT_CAP) st = '输出堵塞';
+        if (missing) st = '缺料';
+        else if (b.outputId && (b.output[b.outputId] || 0) >= CFG.OUTPUT_CAP) st = '停产(堵塞)';
         else st = '待命';
       }
-      h += '<div class="info-line">状态:<b>' + st + '</b> · 累计产出 ' + (b.produced || 0) + '</div>';
+      let extra = '';
+      if (b.outputId) extra += ' · 产出 ' + (b.output[b.outputId] || 0) + '/' + CFG.OUTPUT_CAP;
+      h += '<div class="info-line">状态:<b>' + st + '</b> · 累计 ' + (b.produced || 0) + extra + '</div>';
       if (r.output.type === 'unit' && CFG.ANGELS[r.output.id]) {
         const ad = CFG.ANGELS[r.output.id];
         if (CFG.PURITY.enabled) {
           const sim = state.sim;
           const dc = sim.defectChance();
-          h += '<div class="info-line">消耗纯度:<b class="cost">' + (r.purityCost || 0) + '</b> · 当前残次概率 <b class="' + (dc > 0.25 ? 'danger' : 'cost') + '">' + Math.floor(dc * 100) + '%</b></div>';
-          h += '<div class="info-line dim">神学纯度 ' + Math.floor(sim.purity) + '%,每秒恢复 ' + CFG.PURITY.regenPerSec + ',击退一波 +' + CFG.PURITY.waveClearBonus + '。纯度越低越易出残次品。</div>';
+          h += '<div class="info-line">纯度 -<b class="cost">' + (r.purityCost || 0) + '</b> · 残次率 <b class="' + (dc > 0.25 ? 'danger' : 'cost') + '">' + Math.floor(dc * 100) + '%</b> <span class="dim">(当前 ' + Math.floor(sim.purity) + '%)</span></div>';
         }
-        h += '<div class="info-line dim">' + ad.desc + '</div>';
-        if (ad.splash || ad.multiShot) {
-          let feat = '特性:';
-          if (ad.multiShot > 1) feat += '同时攻击 ' + ad.multiShot + ' 个目标 ';
-          if (ad.splash) feat += '范围伤害(半径 ' + ad.splash + ' 格)';
-          h += '<div class="info-line dim">' + feat + '</div>';
-        }
+        let feat = '';
+        if (ad.multiShot > 1) feat += '齐射 ' + ad.multiShot + ' 目标 ';
+        if (ad.splash) feat += '溅射半径 ' + ad.splash + ' 格';
+        h += '<div class="info-line dim">' + ad.desc + (feat ? ' · ' + feat : '') + '</div>';
       }
     }
-    h += '<div class="info-line dim">右键拆除并返还 ' + Math.floor(b.def.cost * CFG.REFUND_RATE) + ' 信仰</div>';
+    h += '<div class="info-line dim">右键拆除 · 返还 ✦' + Math.floor(b.def.cost * CFG.REFUND_RATE) + '</div>';
     return h;
   }
 
