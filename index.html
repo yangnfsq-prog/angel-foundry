@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>炽天工坊 · Angel Foundry</title>
   <meta name="description" content="第五重天的天使铸造厂:采集神圣原料,用传送带与加工设备铸出天使,对抗来袭的二战人类军队的纯前端小游戏。">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
@@ -54,6 +54,15 @@
           <canvas id="game" width="1600" height="928" aria-label="炽天工坊游戏画面"></canvas>
           <div id="overlay"></div>
         </div>
+        <!-- 触屏工具栏(手机 / 平板显示):替代右键、滚轮与 F 键 -->
+        <div id="touch-bar" aria-label="触屏工具栏">
+          <button id="tb-pan" class="tb-btn" type="button" title="移动视图:拖动平移,双指捏合缩放">✥<span>移动</span></button>
+          <button id="tb-rotate" class="tb-btn" type="button" title="旋转建造朝向">↻<span>旋转</span></button>
+          <button id="tb-demolish" class="tb-btn" type="button" title="拆除工具">✕<span>拆除</span></button>
+          <button id="tb-cancel" class="tb-btn" type="button" title="取消工具 / 回到选择">◎<span>选择</span></button>
+          <button id="tb-zoom-in" class="tb-btn" type="button" title="放大视图">＋</button>
+          <button id="tb-zoom-out" class="tb-btn" type="button" title="缩小视图">－</button>
+        </div>
       </section>
 
       <!-- 右侧栏:建造菜单 + 信息面板 + 配方速查 + 操作说明 -->
@@ -78,6 +87,7 @@
             <li><kbd>左键</kbd> 建造 / 选中 · 拖动连铺 · <kbd>右键</kbd> 拆除 / 取消</li>
             <li><kbd>F</kbd> / 滚轮 旋转 · <kbd>空格</kbd> 暂停 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 调速</li>
             <li class="dim">传送带可选 T1 / T2 / T3,点击旧传送带升级</li>
+            <li class="dim">触屏:用工具栏「移动 / 旋转 / 拆除 / 选择」与 ＋ － 缩放;移动模式下单指拖动平移、双指捏合缩放</li>
           </ul>
         </details>
       </aside>

@@ -33,6 +33,12 @@ body {
     linear-gradient(180deg, #04061a, #0b0f30 45%, #191350 80%, #241a60);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
+  /* 触屏优化:禁止长按呼出菜单/选中文本,去掉点按高亮 */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior: none;
 }
 
 #app { display: flex; flex-direction: column; height: 100vh; }
@@ -443,21 +449,130 @@ kbd {
 .help-list .hk { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .help-list .dim { color: #7d86b5; }
 
-/* ============ 响应式 ============ */
+/* ============ 触屏工具栏(手机 / 平板显示,桌面隐藏) ============ */
+#touch-bar { display: none; }
+.tb-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 48px;
+  min-height: 46px;
+  padding: 4px 8px;
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--text);
+  background: rgba(10, 14, 42, 0.82);
+  border: 1px solid rgba(130, 160, 255, 0.35);
+  border-radius: 11px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.tb-btn span { font-size: 10px; font-weight: 700; color: var(--dim); }
+.tb-btn:active { transform: translateY(1px); background: rgba(124, 156, 255, 0.22); }
+.tb-btn.active {
+  border-color: var(--blue);
+  background: rgba(124, 156, 255, 0.28);
+  box-shadow: 0 0 12px rgba(124, 156, 255, 0.35);
+  color: #ffffff;
+}
+.tb-btn.active span { color: #ffffff; }
+
+/* ============ 响应式 / 手机优化 ============ */
 @media (max-width: 1100px) {
-  body { overflow: auto; }
-  #app { height: auto; min-height: 100vh; }
+  body { overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; }
+  #app { height: auto; min-height: 100vh; min-height: 100dvh; overflow-x: hidden; }
+  #hud { margin: 6px 6px 0; padding: 6px 8px; gap: 6px; border-radius: 13px; }
+  .brand-name { font-size: 20px; letter-spacing: 2px; }
+  .brand-sub { display: none; }
+  .hud-group { padding: 3px 8px; gap: 8px; }
+  .stat { font-size: 11px; gap: 4px; }
+  .stat b { font-size: 14px; }
+  .stat-main b { font-size: 16px; }
+  .hp-bar { width: 64px; height: 8px; }
+  .hud-buttons { gap: 4px; margin-left: auto; }
+  .hud-btn { padding: 8px 9px; font-size: 12px; min-height: 38px; touch-action: manipulation; }
   main { flex-direction: column; }
-  #stage { flex: 0 0 auto; height: auto; padding: 8px; }
+  #stage { flex: 0 0 auto; height: auto; padding: 6px 6px 2px; flex-direction: column; }
   #stage-wrap { height: auto; }
-  canvas#game { max-height: 62vh; }
-  #sidebar { width: 100%; padding: 6px 10px 16px; overflow: visible; }
-  #build-menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-  .hud-buttons { margin-left: auto; }
+  canvas#game { max-height: 58vh; max-height: 58dvh; border-radius: 12px; }
+  #sidebar { width: 100%; padding: 4px 6px calc(14px + env(safe-area-inset-bottom)); gap: 8px; overflow: visible; }
+  .panel { padding: 8px 10px; border-radius: 12px; }
+  .panel h2, .panel summary { font-size: 14px; margin-bottom: 6px; }
+
+  /* 建造菜单:横向滑动图标条(大触控目标) */
+  #build-menu {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    padding: 2px 2px 6px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+  }
+  .build-btn {
+    flex: 0 0 80px;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 4px;
+    padding: 8px 4px 6px;
+    min-height: 92px;
+    touch-action: manipulation;
+  }
+  .build-btn .b-text { align-items: center; width: 100%; }
+  .build-btn .b-desc, .build-btn .b-key { display: none; }
+  .b-glyph { width: 42px; height: 42px; border-radius: 11px; }
+  .b-glyph .icon-svg { width: 30px; height: 30px; }
+  .b-name { font-size: 12px; font-weight: 800; white-space: nowrap; }
+  .b-cost { font-size: 12px; }
+
+  /* 信息面板与按钮:更大的点按区域 */
+  .recipe-btn { padding: 9px 10px; min-height: 46px; touch-action: manipulation; }
+  .info-title { font-size: 17px; }
+  .buf-row { font-size: 12px; }
+  #overlay .card { padding: 18px 16px; }
+  #overlay h1 { font-size: 32px; letter-spacing: 4px; }
+  #overlay p { font-size: 13px; line-height: 1.75; }
+  .big-btn { min-height: 50px; touch-action: manipulation; }
 }
 @media (max-width: 720px) {
-  .brand-sub { display: none; }
-  .hp-bar { width: 70px; }
-  #overlay h1 { font-size: 32px; }
-  .brand-name { font-size: 22px; }
+  .hp-bar { width: 56px; }
+}
+/* 窄屏手机(≤420px):进一步压缩 HUD 与触屏工具栏,保证单行/不溢出 */
+@media (max-width: 420px) {
+  .brand-name { font-size: 18px; letter-spacing: 1px; }
+  .brand-mark { font-size: 15px; }
+  #hud { gap: 4px; padding: 5px 7px; }
+  .hud-group { gap: 6px; padding: 3px 6px; }
+  .stat { font-size: 10.5px; }
+  .stat b { font-size: 13px; }
+  .stat-main b { font-size: 15px; }
+  .hp-bar { width: 46px; }
+  .hud-btn { padding: 7px 7px; font-size: 11px; min-height: 36px; }
+  #touch-bar { gap: 4px; }
+  .tb-btn { min-width: 44px; padding: 4px 5px; font-size: 14px; }
+}
+
+/* 触屏工具栏显示条件:窄屏 或 触屏设备 */
+@media (max-width: 1100px), (hover: none) and (pointer: coarse) {
+  #touch-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 4px 2px;
+    flex-wrap: nowrap;
+  }
+}
+/* 宽屏触屏设备(如平板横屏):保持右栏布局,但画布改为纵向排列并显示触屏工具栏 */
+@media (hover: none) and (pointer: coarse) and (min-width: 1101px) {
+  #stage { flex-direction: column; }
+  #stage-wrap { height: auto; flex: 0 1 auto; min-height: 0; }
+  canvas#game { max-height: calc(100dvh - 160px); }
 }

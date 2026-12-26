@@ -40,6 +40,13 @@
   const btnSpeed1 = document.getElementById('btn-speed-1');
   const btnSpeed2 = document.getElementById('btn-speed-2');
   const btnSpeed3 = document.getElementById('btn-speed-3');
+  // 触屏工具栏按钮(手机 / 平板)
+  const tbPan = document.getElementById('tb-pan');
+  const tbRotate = document.getElementById('tb-rotate');
+  const tbDemolish = document.getElementById('tb-demolish');
+  const tbCancel = document.getElementById('tb-cancel');
+  const tbZoomIn = document.getElementById('tb-zoom-in');
+  const tbZoomOut = document.getElementById('tb-zoom-out');
 
   // ---------- 游戏状态 ----------
   const state = {
@@ -62,6 +69,12 @@
       hover: null,        // 鼠标所在格 {x, y}
       drag: null,         // 传送带连铺拖拽 {type:'belt', x, y}
       rightDrag: false,   // 右键拖拽拆除中
+      panMode: false,     // 触屏「移动视图」模式:拖动平移,双指捏合缩放
+      cam: { zoom: 1, x: 0, y: 0 },   // 视图相机(仅影响显示,不影响逻辑)
+      activePointer: null,            // 当前按下的指针 id(兼容触屏拖拽)
+      activeButton: 0,
+      panDrag: null,                  // 平移 / 捏合拖拽状态
+      touches: new Map(),             // 移动模式下按在画布上的触点
       recipe: {           // 各设备放置时使用的配方
         furnace: 'halo',
         wingMachine: 'wings',
@@ -122,6 +135,14 @@
     v.rightDrag = false;
     v.canPlace = false;
     v.ghostGlyph = '';
+    v.panMode = false;
+    v.cam.zoom = 1;
+    v.cam.x = 0;
+    v.cam.y = 0;
+    v.panDrag = null;
+    v.touches.clear();
+    v.activePointer = null;
+    v.activeButton = 0;
     state.paused = false;
     state.speed = 1;
     state.acc = 0;
@@ -193,7 +214,8 @@
     const v = state.view;
     v.canPlace = false;
     v.ghostGlyph = '';
-    if (!v.tool || !v.hover) return;
+    if (!v.tool || !v.hover || v.panMode) return;
+    if (v.tool === 'demolish') return;   // 拆除工具只显示红色 ✕ 预览
     const w = state.world;
     const x = v.hover.x;
     const y = v.hover.y;
@@ -214,23 +236,96 @@
   function selectTool(type) {
     const v = state.view;
     v.tool = (v.tool === type) ? null : type;
+    v.panMode = false;
+    v.panDrag = null;
+    v.touches.clear();
     v.drag = null;
+    v.rightDrag = false;
     v.selected = null;
     v.selectedCore = false;
     updateBuildStates();
     refreshInfoPanel();
   }
 
-  // ---------- 鼠标输入 ----------
-  function cellFromEvent(e) {
+  // 触屏:开关「移动视图」模式(拖动画布平移,双指捏合缩放)
+  function togglePanMode() {
+    const v = state.view;
+    v.panMode = !v.panMode;
+    v.tool = null;
+    v.drag = null;
+    v.rightDrag = false;
+    v.panDrag = null;
+    v.touches.clear();
+    v.activePointer = null;
+    v.activeButton = 0;
+    v.selected = null;
+    v.selectedCore = false;
+    updateBuildStates();
+    refreshInfoPanel();
+  }
+
+  // 触屏:清空当前工具与选择,回到「选择」模式
+  function clearTools() {
+    const v = state.view;
+    v.tool = null;
+    v.panMode = false;
+    v.drag = null;
+    v.rightDrag = false;
+    v.panDrag = null;
+    v.touches.clear();
+    v.activePointer = null;
+    v.activeButton = 0;
+    v.selected = null;
+    v.selectedCore = false;
+    updateBuildStates();
+    refreshInfoPanel();
+  }
+
+  // 相机(缩放 / 平移视图,仅影响画布显示)
+  function clampCamera() {
+    const cam = state.view.cam;
+    const cw = canvas.width;
+    const ch = canvas.height;
+    const z = cam.zoom;
+    cam.x = Math.min(0, Math.max(cw - cw * z, cam.x));
+    cam.y = Math.min(0, Math.max(ch - ch * z, cam.y));
+  }
+
+  function setZoom(z, anchorX, anchorY) {
+    const cam = state.view.cam;
+    const ax = (anchorX == null) ? canvas.width / 2 : anchorX;
+    const ay = (anchorY == null) ? canvas.height / 2 : anchorY;
+    let nz = Math.max(1, Math.min(3, z));
+    if (Math.abs(nz - 1) < 0.08) nz = 1;
+    if (nz === cam.zoom) return;
+    cam.x = ax - (ax - cam.x) * (nz / cam.zoom);
+    cam.y = ay - (ay - cam.y) * (nz / cam.zoom);
+    cam.zoom = nz;
+    clampCamera();
+  }
+
+  // ---------- 输入(鼠标 + 触屏) ----------
+  // 事件 → 画布像素坐标(不经过相机变换,用于平移 / 捏合)
+  function canvasPosFromEvent(e) {
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return null;
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return null;
-    const cx = (e.clientX - r.left) / r.width * canvas.width;
-    const cy = (e.clientY - r.top) / r.height * canvas.height;
     return {
-      x: Math.floor((cx - M) / T),
-      y: Math.floor((cy - M) / T),
+      px: (e.clientX - r.left) / r.width * canvas.width,
+      py: (e.clientY - r.top) / r.height * canvas.height,
+      inside: e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom,
+    };
+  }
+
+  // 事件 → 网格坐标(先按相机缩放换回世界像素)
+  function cellFromEvent(e) {
+    const p = canvasPosFromEvent(e);
+    if (!p || !p.inside) return null;
+    const cam = state.view.cam;
+    const wx = (p.px - cam.x) / cam.zoom;
+    const wy = (p.py - cam.y) / cam.zoom;
+    return {
+      x: Math.floor((wx - M) / T),
+      y: Math.floor((wy - M) / T),
     };
   }
 
@@ -239,6 +334,29 @@
     const v = state.view;
     const w = state.world;
     const sim = state.sim;
+
+    // 「移动视图」模式:单指拖动平移,双指捏合缩放(用于触屏)
+    if (v.panMode) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const p = canvasPosFromEvent(e);
+      if (!p) return;
+      if (e.pointerType === 'touch') v.touches.set(e.pointerId, { x: p.px, y: p.py });
+      v.activePointer = e.pointerId;
+      v.panDrag = { pointerId: e.pointerId, px: p.px, py: p.py, camX: v.cam.x, camY: v.cam.y, pinch: null };
+      if (v.touches.size >= 2) {
+        const pts = Array.from(v.touches.values());
+        const a = pts[0], b = pts[1];
+        v.panDrag.pinch = {
+          dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+          midX: (a.x + b.x) / 2, midY: (a.y + b.y) / 2,
+          zoom: v.cam.zoom, camX: v.cam.x, camY: v.cam.y,
+        };
+      }
+      return;
+    }
+
+    v.activePointer = e.pointerId;
+    v.activeButton = e.button;
     const c = cellFromEvent(e);
     v.hover = (c && w.inBounds(c.x, c.y)) ? c : null;
 
@@ -255,6 +373,16 @@
         v.drag = null;
         updateBuildStates();
       }
+      refreshInfoPanel();
+      return;
+    }
+
+    // 触屏拆除工具:左键(触摸)点击 / 拖动拆除
+    if (v.tool === 'demolish') {
+      if (e.button !== 0) return;
+      let removed = false;
+      if (v.hover) removed = demolishAt(v.hover.x, v.hover.y);
+      v.rightDrag = removed;
       refreshInfoPanel();
       return;
     }
@@ -309,17 +437,52 @@
     if (!state.world) return;
     const v = state.view;
     const w = state.world;
+
+    // 「移动视图」模式:单指拖动平移 / 双指捏合缩放
+    if (v.panMode) {
+      if (!v.panDrag) return;
+      const p = canvasPosFromEvent(e);
+      if (!p) return;
+      if (e.pointerType === 'touch') v.touches.set(e.pointerId, { x: p.px, y: p.py });
+      const cam = v.cam;
+      const pd = v.panDrag;
+      if (v.touches.size >= 2) {
+        // 双指捏合:按两指距离缩放,并按中点移动跟随平移
+        const pts = Array.from(v.touches.values());
+        const a = pts[0], b = pts[1];
+        const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        if (!pd.pinch) {
+          pd.pinch = { dist: dist, midX: mx, midY: my, zoom: cam.zoom, camX: cam.x, camY: cam.y };
+          return;
+        }
+        const p0 = pd.pinch;
+        const nz = Math.max(1, Math.min(3, p0.zoom * dist / p0.dist));
+        cam.zoom = nz;
+        cam.x = p0.midX - (p0.midX - p0.camX) * (nz / p0.zoom) + (mx - p0.midX);
+        cam.y = p0.midY - (p0.midY - p0.camY) * (nz / p0.zoom) + (my - p0.midY);
+        clampCamera();
+      } else if (e.pointerId === pd.pointerId) {
+        cam.x = pd.camX + (p.px - pd.px);
+        cam.y = pd.camY + (p.py - pd.py);
+        clampCamera();
+      }
+      return;
+    }
+
     const c = cellFromEvent(e);
     v.hover = (c && w.inBounds(c.x, c.y)) ? c : null;
+    // 当前指针是否处于按下状态(用 pointerId 判断,兼容鼠标与触屏)
+    const down = (e.pointerId === v.activePointer);
 
-    // 右键拖拽连续拆除
-    if (v.rightDrag && (e.buttons & 2)) {
+    // 拆除拖拽(鼠标右键拖动,或触屏拆除工具拖动)
+    if (v.rightDrag && down) {
       if (v.hover && demolishAt(v.hover.x, v.hover.y)) refreshInfoPanel();
       return;
     }
 
-    // 左键拖拽连续铺传送带(自动转向)
-    if (v.drag && v.drag.type === 'belt' && (e.buttons & 1)) {
+    // 拖拽连续铺传送带(自动转向)
+    if (v.drag && v.drag.type === 'belt' && down) {
       if (!c) return;
       const d = v.drag;
       if (c.x === d.x && c.y === d.y) return;
@@ -344,9 +507,19 @@
     }
   }
 
-  function onPointerUp() {
-    state.view.drag = null;
-    state.view.rightDrag = false;
+  function onPointerUp(e) {
+    const v = state.view;
+    if (e && e.pointerType === 'touch') v.touches.delete(e.pointerId);
+    if (!e || e.pointerId === v.activePointer) {
+      v.drag = null;
+      v.rightDrag = false;
+      v.activePointer = null;
+      v.activeButton = 0;
+    }
+    if (!e || !v.panDrag || e.pointerId === v.panDrag.pointerId || v.panDrag.pinch) {
+      v.panDrag = null;
+      v.touches.clear();
+    }
   }
 
   function onWheel(e) {
@@ -382,6 +555,10 @@
     if (k === 'f') {
       state.view.dir = (state.view.dir + 1) % 4;
       refreshInfoPanel();
+      return;
+    }
+    if (k === 'x') {
+      selectTool('demolish');
       return;
     }
     if (state.sim.gameOver) return;
@@ -546,6 +723,10 @@
       const btn = state.buildButtons[type];
       if (btn) btn.classList.toggle('active', state.view.tool === type);
     }
+    // 触屏工具栏选中状态
+    const v = state.view;
+    if (tbPan) tbPan.classList.toggle('active', !!v.panMode);
+    if (tbDemolish) tbDemolish.classList.toggle('active', v.tool === 'demolish');
   }
 
   // ---------- 侧边栏:配方速查(静态) ----------
@@ -589,6 +770,11 @@
   }
 
   function toolInfoHtml(type) {
+    if (type === 'demolish') {
+      return '<div class="info-title"><span class="t-icon" style="color:#ff6b7d">✕</span>拆除工具<span class="tag">拆除</span></div>' +
+        '<div class="info-line">点击或拖动拆除建筑,返还 <b class="cost">50%</b> 信仰。</div>' +
+        '<div class="info-line dim">再次点击「拆除」或点「选择」可取消。</div>';
+    }
     const def = CFG.DEVICES[type];
     let h = '<div class="info-title"><span class="t-icon" style="color:' + iconColor(type) + '">' + iconSvg(type) + '</span>' + def.name + '<span class="tag">' + def.category + '</span></div>';
     h += '<div class="info-line">造价:<b class="cost">✦ ' + def.cost + '</b> 信仰 · 快捷键 <kbd>' + def.hotkey + '</kbd></div>';
@@ -740,6 +926,14 @@
     btnSpeed1.addEventListener('click', () => setSpeed(1));
     btnSpeed2.addEventListener('click', () => setSpeed(2));
     btnSpeed3.addEventListener('click', () => setSpeed(3));
+
+    // 触屏工具栏(手机 / 平板)
+    if (tbPan) tbPan.addEventListener('click', togglePanMode);
+    if (tbRotate) tbRotate.addEventListener('click', () => { state.view.dir = (state.view.dir + 1) % 4; refreshInfoPanel(); });
+    if (tbDemolish) tbDemolish.addEventListener('click', () => { if (state.started && !state.sim.gameOver) selectTool('demolish'); });
+    if (tbCancel) tbCancel.addEventListener('click', clearTools);
+    if (tbZoomIn) tbZoomIn.addEventListener('click', () => setZoom(state.view.cam.zoom * 1.45));
+    if (tbZoomOut) tbZoomOut.addEventListener('click', () => setZoom(state.view.cam.zoom / 1.45));
 
     // 覆盖层按钮(欢迎 / 重开)
     overlay.addEventListener('click', (e) => {

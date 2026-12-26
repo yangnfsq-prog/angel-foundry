@@ -340,8 +340,14 @@
       const t = sim.time;
       const dt = Math.min(0.05, Math.max(0, now - (this.lastNow || now)));
       this.lastNow = now;
+      const cam = view.cam || { zoom: 1, x: 0, y: 0 };
 
       ctx.clearRect(0, 0, W, H);
+      ctx.save();
+      // 相机变换(触屏缩放 / 平移视图,仅影响显示)
+      ctx.translate(cam.x, cam.y);
+      ctx.scale(cam.zoom, cam.zoom);
+
       this.drawSky(ctx, now);
       ctx.drawImage(this.staticCanvas, 0, 0);
 
@@ -367,6 +373,8 @@
       drawParticles(ctx, sim);
       this.drawFx(ctx);
       drawFloats(ctx, sim);
+      ctx.restore();
+      // 顶部提示不随相机缩放,始终显示在屏幕顶部
       drawToast(ctx, sim);
     }
 
@@ -1361,6 +1369,32 @@
     if (!view.tool || !view.hover) return;
     const cx = px(view.hover.x + 0.5);
     const cy = py(view.hover.y + 0.5);
+    if (view.tool === 'demolish') {
+      // 拆除工具:红色框选 + ✕
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.globalAlpha = 0.92;
+      rr(ctx, -T / 2 + 3, -T / 2 + 3, T - 6, T - 6, 9);
+      ctx.fillStyle = 'rgba(255,80,100,0.16)';
+      ctx.fill();
+      ctx.strokeStyle = '#ff5d6e';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = '#ff5d6e';
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(-8, -8);
+      ctx.lineTo(8, 8);
+      ctx.moveTo(8, -8);
+      ctx.lineTo(-8, 8);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
     const ok = view.canPlace;
     const col = ok ? '#6dffb0' : '#ff5d6e';
     ctx.save();
