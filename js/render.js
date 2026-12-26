@@ -1065,27 +1065,18 @@
     }
   }
 
-  // ============ 地下隧道(入口 / 出口两格,中间格不占用;半透明虚线表示地下连接) ============
+  // ============ 地下隧道(异形工厂式自动配对:同线同向两格配对,第 1 格入口、第 2 格出口) ============
   function findTunnelExitR(world, ent) {
-    if (!ent || ent.type !== 'tunnel' || ent.role !== 'in') return null;
-    const d = DIRS[ent.dir];
-    const maxSpan = (CFG.DEVICES.tunnel && CFG.DEVICES.tunnel.maxSpan) || 8;
-    for (let step = 2; step <= maxSpan; step++) {
-      const x = ent.x + d.x * step, y = ent.y + d.y * step;
-      if (!world.inBounds(x, y)) break;
-      const b = world.getBuilding(x, y);
-      if (b && b.type === 'tunnel' && b.role === 'out' && b.dir === ent.dir) return b;
-    }
-    return null;
+    return (G.tunnelExit) ? G.tunnelExit(world, ent) : null;
   }
 
   function drawTunnelTile(ctx, b, t, world) {
+    const role = (G.tunnelRole) ? G.tunnelRole(world, b) : null;   // 'in' 入口 | 'out' 出口 | null 落单(暂作普通传送带)
+    const isIn = role === 'in';
+    const col = '#b58cff';
     const cx = px(b.x + 0.5);
     const cy = py(b.y + 0.5);
     const ang = Math.atan2(DIRS[b.dir].y, DIRS[b.dir].x);
-    const isIn = b.role !== 'out';
-    const paired = isIn ? !!findTunnelExitR(world, b) : true;
-    const col = '#b58cff';
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(ang);
@@ -1096,64 +1087,88 @@
     g.addColorStop(1, '#0b0820');
     ctx.fillStyle = g;
     ctx.fill();
-    ctx.strokeStyle = (isIn && !paired) ? 'rgba(255,190,90,0.85)' : 'rgba(181,140,255,0.75)';
+    ctx.strokeStyle = (role === null) ? 'rgba(255,190,90,0.85)' : 'rgba(181,140,255,0.75)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    // 洞口(拱门):入口在前方,出口在后方
-    const hx = isIn ? 8 : -8;
-    ctx.save();
-    ctx.fillStyle = '#05030f';
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 2;
-    ctx.shadowColor = col;
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.ellipse(hx, 0, 7.5, 13, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-    // 洞口栅栏
-    ctx.strokeStyle = 'rgba(181,140,255,0.55)';
-    ctx.lineWidth = 1.4;
-    for (let k = -1; k <= 1; k++) {
-      ctx.beginPath();
-      ctx.moveTo(hx + k * 3.6, -9);
-      ctx.lineTo(hx + k * 3.6, 9);
-      ctx.stroke();
-    }
-    // 流动箭头:入口从后向前进入洞口;出口从洞口向前送出
     const dist = t * b.speed * T;
-    const gap = 11;
-    const off = dist % gap;
-    const from = isIn ? -T / 2 - 2 : hx;
-    const to = isIn ? hx - 8 : T / 2 + 2;
-    ctx.strokeStyle = (isIn && !paired) ? '#ffbe5a' : col;
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.shadowColor = (isIn && !paired) ? '#ffbe5a' : col;
-    ctx.shadowBlur = 5;
-    for (let s = from + off; s <= to; s += gap) {
-      const x = Math.max(from, Math.min(to, s));
+    if (role === null) {
+      // 落单隧道格:暂作普通传送带,沿方向流动的琥珀色箭头
+      ctx.save();
+      rr(ctx, -T / 2 + 4, -T / 2 + 4, T - 8, T - 8, 6);
+      ctx.clip();
+      const gap = 14;
+      const off = dist % gap;
+      ctx.strokeStyle = 'rgba(255,190,90,0.8)';
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = '#ffbe5a';
+      ctx.shadowBlur = 5;
+      for (let k = 0; k <= 5; k++) {
+        const x = -T / 2 - gap + k * gap + off;
+        ctx.beginPath();
+        ctx.moveTo(x - 4, -7.5);
+        ctx.lineTo(x + 3, 0);
+        ctx.lineTo(x - 4, 7.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else {
+      // 洞口(拱门):入口在前方,出口在后方
+      const hx = isIn ? 8 : -8;
+      ctx.save();
+      ctx.fillStyle = '#05030f';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2;
+      ctx.shadowColor = col;
+      ctx.shadowBlur = 8;
       ctx.beginPath();
-      ctx.moveTo(x - 3.5, -6.5);
-      ctx.lineTo(x + 2.5, 0);
-      ctx.lineTo(x - 3.5, 6.5);
+      ctx.ellipse(hx, 0, 7.5, 13, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.stroke();
+      ctx.restore();
+      // 洞口栅栏
+      ctx.strokeStyle = 'rgba(181,140,255,0.55)';
+      ctx.lineWidth = 1.4;
+      for (let k = -1; k <= 1; k++) {
+        ctx.beginPath();
+        ctx.moveTo(hx + k * 3.6, -9);
+        ctx.lineTo(hx + k * 3.6, 9);
+        ctx.stroke();
+      }
+      // 流动箭头:入口从后向前进入洞口;出口从洞口向前送出
+      const gap = 11;
+      const off = dist % gap;
+      const from = isIn ? -T / 2 - 2 : hx;
+      const to = isIn ? hx - 8 : T / 2 + 2;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = col;
+      ctx.shadowBlur = 5;
+      for (let s = from + off; s <= to; s += gap) {
+        const x = Math.max(from, Math.min(to, s));
+        ctx.beginPath();
+        ctx.moveTo(x - 3.5, -6.5);
+        ctx.lineTo(x + 2.5, 0);
+        ctx.lineTo(x - 3.5, 6.5);
+        ctx.stroke();
+      }
+      // 流光点
+      const span = Math.max(1, to - from);
+      const lp = from + ((dist * 1.6) % span);
+      ctx.globalAlpha = 0.8;
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = '#ffffff';
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(Math.min(to, lp), 0, 1.8, 0, Math.PI * 2);
+      ctx.fill();
     }
-    // 流光点
-    const span = Math.max(1, to - from);
-    const lp = from + ((dist * 1.6) % span);
-    ctx.globalAlpha = 0.8;
-    ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = '#ffffff';
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.arc(Math.min(to, lp), 0, 1.8, 0, Math.PI * 2);
-    ctx.fill();
     ctx.restore();
-    // 未配对的入口:琥珀色虚线框提醒(需要放出口)
-    if (isIn && !paired) {
+    // 落单隧道格:琥珀色虚线框提醒(无需手动配对,再放一个同线同向隧道格即可自动连通)
+    if (role === null) {
       ctx.save();
       ctx.strokeStyle = 'rgba(255,190,90,0.9)';
       ctx.lineWidth = 2;
@@ -1167,7 +1182,8 @@
   // 入口 → 出口之间的半透明虚线(中间格不被占用,可放别的传送带/建筑从上方跨线)
   function drawTunnelLinks(ctx, world, buildings, t) {
     for (const b of buildings) {
-      if (b.type !== 'tunnel' || b.role !== 'in') continue;
+      if (b.type !== 'tunnel') continue;
+      if (G.tunnelRole && G.tunnelRole(world, b) !== 'in') continue;
       const ex = findTunnelExitR(world, b);
       if (!ex) continue;
       const x1 = px(b.x + 0.5), y1 = py(b.y + 0.5);

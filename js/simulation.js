@@ -9,6 +9,58 @@
   const CORE_EDGE_X = CFG.CORE.col + CFG.CORE.w;
   const CORE_EDGE_Y = CFG.CORE.row + CFG.CORE.h / 2;
 
+  // ---------- 地下隧道自动配对(异形工厂式) ----------
+  // 同一直线、同朝向的隧道格按传送方向顺序两两配对:第 1 格 = 入口(in)、第 2 格 = 出口(out),3↔4 …
+  // 配对的两格间隔需为 2~maxSpan 格(中间格不被占用,可放其它传送带/建筑跨线);
+  // 落单或间隔不合法的隧道格返回 null → 暂作普通传送带(接受并向前传递物品)
+  function tunnelRole(world, b) {
+    if (!b || b.type !== 'tunnel') return null;
+    const d = CFG.DIRS[b.dir];
+    const tiles = [];
+    if (d.x !== 0) {
+      for (let x = 0; x < world.cols; x++) {
+        const t = world.getBuilding(x, b.y);
+        if (t && t.type === 'tunnel' && t.dir === b.dir) tiles.push(t);
+      }
+      if (d.x < 0) tiles.reverse();   // 按传送方向排序
+    } else {
+      for (let y = 0; y < world.rows; y++) {
+        const t = world.getBuilding(b.x, y);
+        if (t && t.type === 'tunnel' && t.dir === b.dir) tiles.push(t);
+      }
+      if (d.y < 0) tiles.reverse();
+    }
+    const idx = tiles.indexOf(b);
+    if (idx < 0) return null;
+    const partner = tiles[(idx % 2 === 0) ? idx + 1 : idx - 1];
+    if (!partner) return null;
+    const dist = Math.abs(partner.x - b.x) + Math.abs(partner.y - b.y);
+    const maxSpan = (CFG.DEVICES.tunnel && CFG.DEVICES.tunnel.maxSpan) || 8;
+    if (dist < 2 || dist > maxSpan) return null;
+    return (idx % 2 === 0) ? 'in' : 'out';
+  }
+
+  // 隧道入口对应的出口(自动配对结果);非入口或落单返回 null
+  function tunnelExit(world, ent) {
+    if (!ent || ent.type !== 'tunnel' || tunnelRole(world, ent) !== 'in') return null;
+    const d = CFG.DIRS[ent.dir];
+    const maxSpan = (CFG.DEVICES.tunnel && CFG.DEVICES.tunnel.maxSpan) || 8;
+    for (let step = 1; step <= maxSpan; step++) {
+      const x = ent.x + d.x * step;
+      const y = ent.y + d.y * step;
+      if (!world.inBounds(x, y)) break;
+      const b = world.getBuilding(x, y);
+      if (b && b.type === 'tunnel' && b.dir === ent.dir) {
+        if (step < 2) return null;                       // 相邻隧道不配对
+        return tunnelRole(world, b) === 'out' ? b : null; // 前方最近的同向隧道格即配对出口
+      }
+    }
+    return null;
+  }
+
+  G.tunnelRole = tunnelRole;
+  G.tunnelExit = tunnelExit;
+
   class Simulation {
     constructor(world) {
       this.world = world;
@@ -207,20 +259,9 @@
       return !!b && (b.type === 'belt' || b.type === 'tunnel');
     }
 
-    // 查找地下隧道入口对应的出口:沿入口箭头方向 2~maxSpan 格内最近的同向出口(中间格不占用)
+    // 查找地下隧道入口对应的出口(自动配对)
     findTunnelExit(ent) {
-      if (!ent || ent.type !== 'tunnel' || ent.role !== 'in') return null;
-      const d = CFG.DIRS[ent.dir];
-      const maxSpan = (CFG.DEVICES.tunnel && CFG.DEVICES.tunnel.maxSpan) || 8;
-      const w = this.world;
-      for (let step = 2; step <= maxSpan; step++) {
-        const x = ent.x + d.x * step;
-        const y = ent.y + d.y * step;
-        if (!w.inBounds(x, y)) break;
-        const b = w.getBuilding(x, y);
-        if (b && b.type === 'tunnel' && b.role === 'out' && b.dir === ent.dir) return b;
-      }
-      return null;
+      return tunnelExit(this.world, ent);
     }
 
     updateBuildings(dt) {
@@ -406,8 +447,9 @@
       if (!nb) return false;
       if (nb.type === 'belt') return this.beltInsert(nb, itemId, 0);
       if (nb.type === 'tunnel') {
-        if (nb.role === 'in') return this.beltInsert(nb, itemId, 0);
-        return false;
+        // 隧道出口不接受外部塞入;入口与落单隧道格(暂作普通传送带)可接收
+        if (tunnelRole(w, nb) === 'out') return false;
+        return this.beltInsert(nb, itemId, 0);
       }
       if (nb.type === 'recycle') return this.recycleAccept(nb, itemId);
       if (nb.type === 'extractor') return false;
@@ -443,6 +485,9 @@
         if (!items.length) return;
         const d = CFG.DIRS[b.dir];
         const move = b.speed * dt;
+        // 隧道角色自动判定:入口(in)配对直送出口;出口(out)只向前送出;落单(null)按普通传送带
+        const trole = b.type === 'tunnel' ? tunnelRole(this.world, b) : null;
+        const pairExit = (trole === 'in') ? tunnelExit(this.world, b) : null;
         for (let i = 0; i < items.length; i++) {
           const it = items[i];
           let np = it.pos + move;
@@ -450,19 +495,16 @@
             // 队首:到达出口时尝试转移给下一格
             if (np >= 1) {
               const over = np - 1;
-              // 地下隧道入口:直接送到配对的出口(跳过中间格);未配对时退化为普通传送带
-              if (b.type === 'tunnel' && b.role === 'in') {
-                const exit = this.findTunnelExit(b);
-                if (exit) {
-                  if (this.beltInsert(exit, it.id, over)) {
-                    items.splice(i, 1);
-                    i--;
-                    continue;
-                  }
-                  np = 1;   // 出口堵塞,停在入口等待
-                  it.pos = np;
+              // 地下隧道入口:直接送到配对的出口(跳过中间格,中间格不被占用)
+              if (pairExit) {
+                if (this.beltInsert(pairExit, it.id, over)) {
+                  items.splice(i, 1);
+                  i--;
                   continue;
                 }
+                np = 1;   // 出口堵塞,停在入口等待
+                it.pos = np;
+                continue;
               }
               if (this.beltTransfer(b, b.x + d.x, b.y + d.y, it.id, over)) {
                 items.splice(i, 1);
@@ -481,7 +523,7 @@
       });
     }
 
-    // 传送带出口的物品转移到下一格:可以是传送带、地下隧道入口,也可以是加工设备
+    // 传送带出口的物品转移到下一格:可以是传送带、地下隧道(入口 / 落单格),也可以是加工设备、回收站
     beltTransfer(b, tx, ty, itemId, over) {
       const w = this.world;
       if (!w.inBounds(tx, ty)) return false;
@@ -489,8 +531,8 @@
       if (!nb || nb === b) return false;
       if (nb.type === 'belt') return this.beltInsert(nb, itemId, over);
       if (nb.type === 'tunnel') {
-        if (nb.role === 'in') return this.beltInsert(nb, itemId, over);
-        return false;
+        if (tunnelRole(w, nb) === 'out') return false;   // 隧道出口不接受外部来料
+        return this.beltInsert(nb, itemId, over);
       }
       if (nb.type === 'recycle') return this.recycleAccept(nb, itemId);
       if (nb.type === 'extractor') return false;

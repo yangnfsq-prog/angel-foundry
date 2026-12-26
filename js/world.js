@@ -280,8 +280,7 @@
         b.speed = CFG.BELT_LEVELS[0].speed;   // 第二阶段按等级取速度
         b.items = [];                          // 队首在前(pos 最大;0 = 入口,1 = 出口)
       } else if (type === 'tunnel') {
-        // 地下隧道:入口(in)负责接收物料,出口(out)负责送出物料,中间格不占用
-        b.role = (opts && opts.role === 'out') ? 'out' : 'in';
+        // 地下隧道(单格建筑):入口 / 出口角色由同一直线同向的隧道格自动两两配对(见 simulation.js 的 tunnelRole)
         b.tier = 1;
         b.speed = CFG.BELT_LEVELS[0].speed;
         b.items = [];

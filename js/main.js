@@ -303,7 +303,7 @@
       const a = stroke.actions[i];
       if (a.kind === 'place') {
         const b = w.getBuilding(a.x, a.y);
-        if (b && b.type === 'belt') {
+        if (b && (b.type === 'belt' || b.type === 'tunnel')) {
           w.removeBuilding(a.x, a.y);
           if (v.selected === b) v.selected = null;
           removed++;
@@ -311,7 +311,7 @@
         }
       } else if (a.kind === 'dir') {
         const b = w.getBuilding(a.x, a.y);
-        if (b && b.type === 'belt') b.dir = a.prevDir;
+        if (b && (b.type === 'belt' || b.type === 'tunnel')) b.dir = a.prevDir;
       } else if (a.kind === 'upgrade') {
         const b = w.getBuilding(a.x, a.y);
         if (b && b.type === 'belt') {
@@ -395,51 +395,10 @@
       b.tier = beltTier;
       b.speed = CFG.BELT_LEVELS[beltTier - 1].speed;
       strokePlace(stroke, b, cost);
+    } else if (type === 'tunnel') {
+      strokePlace(stroke, b, cost);
     }
     return { ok: true, building: b };
-  }
-
-  // 地下隧道放置:第一次点击放入口,第二次沿箭头方向 2~maxSpan 格放出口(中间格不占用)
-  function handleTunnelClick(x, y) {
-    const v = state.view;
-    const w = state.world;
-    const sim = state.sim;
-    const def = CFG.DEVICES.tunnel;
-    if (!w.inBounds(x, y) || w.isCore(x, y) || w.isObstacle(x, y) || w.getBuilding(x, y)) {
-      sim.notify(w.isObstacle(x, y) ? '地形阻挡,无法放置隧道' : '这里无法放置隧道');
-      audio.fail();
-      return;
-    }
-    if (w.getResource(x, y)) {
-      sim.notify('矿点上不能放置隧道(仅采料机可放在矿点上)');
-      audio.fail();
-      return;
-    }
-    if (!v.pendingTunnel) {
-      const res = placeBuilding('tunnel', x, y, v.dir, null, 1, { role: 'in' });
-      if (res.ok) {
-        v.pendingTunnel = { x: x, y: y, dir: v.dir };
-        v.selected = null;
-        v.selectedCore = false;
-        sim.notify('已放置隧道入口,请在箭头方向 2~' + def.maxSpan + ' 格处点击放置出口');
-      }
-      return;
-    }
-    const pt = v.pendingTunnel;
-    const d = CFG.DIRS[pt.dir];
-    const dx = x - pt.x, dy = y - pt.y;
-    const dist = dx * d.x + dy * d.y;
-    const aligned = (d.x !== 0) ? (dy === 0 && dx * d.x > 0) : (dx === 0 && dy * d.y > 0);
-    if (!aligned || dist < 2 || dist > def.maxSpan) {
-      sim.notify('出口必须位于入口箭头方向的 2~' + def.maxSpan + ' 格直线上');
-      audio.fail();
-      return;
-    }
-    const res = placeBuilding('tunnel', x, y, pt.dir, null, 1, { role: 'out' });
-    if (res.ok) {
-      v.pendingTunnel = null;
-      sim.notify('地下隧道已连通(' + dist + ' 格):物料从入口直达出口,中间格不占用');
-    }
   }
 
   function demolishAt(x, y) {
@@ -473,28 +432,12 @@
     const x = v.hover.x;
     const y = v.hover.y;
     const existing = w.getBuilding(x, y);
-    // 拖拽铺传送带中:预览虚影方向跟随拖动路径;被占用 / 地形阻挡 / 短路时显示红色,不可放置
-    if (v.tool === 'belt' && v.drag && v.drag.last) {
+    // 拖拽铺传送带 / 地下隧道中:预览虚影方向跟随拖动路径;被占用 / 矿点 / 信仰不足时显示红色
+    if ((v.tool === 'belt' || v.tool === 'tunnel') && v.drag && v.drag.last) {
       const dl = v.drag.last;
       const dx = x - dl.x, dy = y - dl.y;
       v.previewDir = (Math.abs(dx) + Math.abs(dy) === 1 && w.inBounds(x, y)) ? dirFromDelta(dx, dy) : v.dir;
-      v.canPlace = w.isBuildable(x, y) && !existing && !w.getResource(x, y) && state.sim.canAfford(buildCost('belt'));
-      return;
-    }
-    // 地下隧道:未放入口时预览入口;已放入口时按出口规则判定(同一直线、2~maxSpan 格)
-    if (v.tool === 'tunnel') {
-      const def = CFG.DEVICES.tunnel;
-      if (!v.pendingTunnel) {
-        v.canPlace = w.isBuildable(x, y) && !existing && !w.getResource(x, y) && state.sim.canAfford(def.cost);
-      } else {
-        const pt = v.pendingTunnel;
-        const d = CFG.DIRS[pt.dir];
-        const dx = x - pt.x, dy = y - pt.y;
-        const dist = dx * d.x + dy * d.y;
-        const aligned = (d.x !== 0) ? (dy === 0 && dx * d.x > 0) : (dx === 0 && dy * d.y > 0);
-        v.previewDir = pt.dir;
-        v.canPlace = aligned && dist >= 2 && dist <= def.maxSpan && w.isBuildable(x, y) && !existing && !w.getResource(x, y) && state.sim.canAfford(def.cost);
-      }
+      v.canPlace = w.isBuildable(x, y) && !existing && !w.getResource(x, y) && state.sim.canAfford(buildCost(v.tool));
       return;
     }
     let ok = w.isBuildable(x, y) && !existing;
@@ -507,7 +450,7 @@
     // 已存在同类型设备时,点击可切换配方 / 升级传送带 / 从该格继续拖拽,预览也显示为可点
     if (!ok && existing && existing.type === v.tool) {
       if (existing.def.recipes && existing.def.recipes.length > 1) ok = true;
-      else if (existing.type === 'belt') ok = true;
+      else if (existing.type === 'belt' || existing.type === 'tunnel') ok = true;
     }
     v.canPlace = ok;
   }
@@ -826,13 +769,6 @@
       refreshInfoPanel();
       return;
     }
-    // 地下隧道工具:左键点击放置入口 / 出口
-    if (v.tool === 'tunnel') {
-      if (e.button !== 0 || !v.hover) return;
-      handleTunnelClick(v.hover.x, v.hover.y);
-      refreshInfoPanel();
-      return;
-    }
     if (e.button !== 0 || !v.hover) return;
     const x = v.hover.x;
     const y = v.hover.y;
@@ -869,14 +805,19 @@
         }
         v.selected = existing;
         v.selectedCore = false;
-      } else if (type === 'belt') {
-        // 开始一段新的传送带铺设(整段可撤销)
+      } else if (type === 'tunnel' && existing && existing.type === 'tunnel') {
+        // 点击已有隧道:从该格继续拖拽铺设(整段可撤销)
+        v.drag = { type: 'tunnel', last: { x: x, y: y }, stroke: { actions: [], placed: {}, startKey: x + ',' + y } };
+        v.selected = existing;
+        v.selectedCore = false;
+      } else if (type === 'belt' || type === 'tunnel') {
+        // 开始一段新的传送带 / 地下隧道铺设(整段可撤销、可拖动连铺)
         const stroke = { actions: [], placed: {}, startKey: x + ',' + y };
-        const res = placeBuilding('belt', x, y, v.dir, recipeFor(type), v.beltTier, null, stroke);
+        const res = placeBuilding(type, x, y, v.dir, null, v.beltTier, null, stroke);
         if (res.ok) {
           v.selected = null;
           v.selectedCore = false;
-          v.drag = { type: 'belt', last: { x: x, y: y }, stroke: stroke };
+          v.drag = { type: type, last: { x: x, y: y }, stroke: stroke };
         } else {
           markBlocked(x, y);
         }
@@ -949,8 +890,8 @@
       return;
     }
 
-    // 拖拽连续铺传送带(自动转向;被阻挡的格子标红并自动跳过,继续铺设后面的格子)
-    if (v.drag && v.drag.type === 'belt' && down) {
+    // 拖拽连续铺传送带 / 地下隧道(自动转向;被阻挡的格子标红并自动跳过,继续铺设后面的格子)
+    if (v.drag && (v.drag.type === 'belt' || v.drag.type === 'tunnel') && down) {
       if (!c) return;
       const d = v.drag;
       const last = d.last;
@@ -970,7 +911,7 @@
       const dir = dirFromDelta(dx, dy);
       // 上一格若属于本段铺设(本段放置的格子或起始格),让它转向指向新格;被跳过的阻挡格不旋转
       const lastB = w.getBuilding(last.x, last.y);
-      if (lastB && lastB.type === 'belt' && isStrokeCell(d.stroke, last.x, last.y)) {
+      if (lastB && lastB.type === d.type && isStrokeCell(d.stroke, last.x, last.y)) {
         const prevDir = lastB.dir;
         if (prevDir !== dir) {
           lastB.dir = dir;
@@ -978,7 +919,7 @@
         }
       }
       // 尝试在新格铺设;失败则标红并跳过本格,继续响应后续格子
-      const res = placeBuilding('belt', c.x, c.y, dir, null, v.beltTier, null, d.stroke, true);
+      const res = placeBuilding(d.type, c.x, c.y, dir, null, v.beltTier, null, d.stroke, true);
       if (!res.ok) {
         markBlocked(c.x, c.y);
       }
@@ -1342,13 +1283,8 @@
     } else if (type === 'extractor') {
       h += '<div class="info-line">采集间隔:' + def.speed + 's · 缓存上限:' + def.buffer + '</div>';
     } else if (type === 'tunnel') {
-      const v = state.view;
-      if (v.pendingTunnel) {
-        h += '<div class="info-line">入口已放置 <span class="info-coord">(' + (v.pendingTunnel.x + 1) + ', ' + (v.pendingTunnel.y + 1) + ')</span> · 朝向 ' + CFG.DIRS[v.pendingTunnel.dir].name + '</div>';
-        h += '<div class="info-line">请在箭头方向 <b>2~' + def.maxSpan + '</b> 格处点击放置<b>出口</b>(右键 / Esc 取消)</div>';
-      } else {
-        h += '<div class="info-line">点击空地放置<b>入口</b>,再沿箭头方向 2~' + def.maxSpan + ' 格处点击放置<b>出口</b>;中间格不占用</div>';
-      }
+      h += '<div class="info-line">像传送带一样点击或拖动放置;同一直线上同向的隧道格<b>自动两两配对</b>:第 1 格入口、第 2 格出口(相隔 2~' + def.maxSpan + ' 格,3↔4 依次配对)</div>';
+      h += '<div class="info-line dim">物料从地下穿过,中间格不被占用可跨线;落单的隧道格暂作普通传送带(琥珀框提示)</div>';
     } else if (type === 'recycle') {
       h += '<div class="info-line">接收任意原料 / 零件并回收销毁,给堵塞的产线泄流</div>';
     }
@@ -1373,7 +1309,12 @@
       const names = b.items.map((it) => CFG.ITEMS[it.id].name);
       h += '<div class="info-line dim">携带:' + (names.length ? names.join('、') : '空') + '</div>';
     } else if (b.type === 'tunnel') {
-      h += '<div class="info-line">' + (b.role === 'out' ? '隧道出口(向箭头方向送出物料)' : '隧道入口(物料从箭头方向进入地下,2~' + (b.def.maxSpan || 8) + ' 格内的同向出口接出)') + '</div>';
+      const role = G.tunnelRole ? G.tunnelRole(state.world, b) : null;
+      let roleTxt;
+      if (role === 'in') roleTxt = '自动配对:<b>入口</b>(物料从这里进入地下,直送同线同向的下一个隧道格)';
+      else if (role === 'out') roleTxt = '自动配对:<b>出口</b>(接收同线同向前一个隧道格送来的物料并向前送出)';
+      else roleTxt = '<b>未配对</b> · 暂作普通传送带(在同一行/列沿箭头方向 2~' + (b.def.maxSpan || 8) + ' 格内再放一个同向隧道格即自动配对)';
+      h += '<div class="info-line">' + roleTxt + '</div>';
       h += '<div class="info-line dim">' + b.def.desc + '</div>';
     } else if (b.type === 'recycle') {
       h += '<div class="info-line">已回收:<b class="cost">' + (b.recycled || 0) + '</b> 件</div>';
