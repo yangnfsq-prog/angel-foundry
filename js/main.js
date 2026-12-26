@@ -47,6 +47,15 @@
   const tbCancel = document.getElementById('tb-cancel');
   const tbZoomIn = document.getElementById('tb-zoom-in');
   const tbZoomOut = document.getElementById('tb-zoom-out');
+  // 手机端:底部可折叠「建造/信息」面板 + 可拖动操作悬浮窗
+  const sheetEl = document.getElementById('sidebar');
+  const sheetToggle = document.getElementById('sheet-toggle');
+  const sheetSummary = document.getElementById('sheet-summary');
+  const touchFloat = document.getElementById('touch-float');
+  const tfHandle = document.getElementById('tf-handle');
+  const tfToggle = document.getElementById('tf-toggle');
+  const stageEl = document.getElementById('stage');
+  const wrapEl = document.getElementById('stage-wrap');
 
   // ---------- 游戏状态 ----------
   const state = {
@@ -143,6 +152,7 @@
     v.touches.clear();
     v.activePointer = null;
     v.activeButton = 0;
+    clampCamera();
     state.paused = false;
     state.speed = 1;
     state.acc = 0;
@@ -281,14 +291,64 @@
     refreshInfoPanel();
   }
 
+  // 是否处于手机 / 窄屏布局
+  function isMobileLayout() {
+    return window.matchMedia('(max-width: 1100px)').matches;
+  }
+
+  // 手机 / 窄屏:让画布按 cover 方式等比放大铺满舞台(地图尽量全屏,可在「移动」模式下平移查看)
+  function layoutCanvas() {
+    if (!wrapEl) return;
+    if (isMobileLayout()) {
+      const r = wrapEl.getBoundingClientRect();
+      const w = Math.max(120, r.width);
+      const h = Math.max(120, r.height);
+      const sc = Math.max(w / canvas.width, h / canvas.height);
+      canvas.style.width = Math.ceil(canvas.width * sc) + 'px';
+      canvas.style.height = Math.ceil(canvas.height * sc) + 'px';
+      canvas.style.maxWidth = 'none';
+      canvas.style.maxHeight = 'none';
+    } else {
+      canvas.style.width = '';
+      canvas.style.height = '';
+      canvas.style.maxWidth = '';
+      canvas.style.maxHeight = '';
+    }
+    clampCamera();
+  }
+
   // 相机(缩放 / 平移视图,仅影响画布显示)
+  // 可见窗口可能因 cover 裁剪而小于整张画布,这里按实际可见区域限制相机,避免平移时露出画布外空白
   function clampCamera() {
     const cam = state.view.cam;
-    const cw = canvas.width;
-    const ch = canvas.height;
+    const vis = { x0: 0, y0: 0, x1: canvas.width, y1: canvas.height };
+    if (wrapEl) {
+      const wr = wrapEl.getBoundingClientRect();
+      const cr = canvas.getBoundingClientRect();
+      if (wr.width > 0 && wr.height > 0 && cr.width > 0 && cr.height > 0) {
+        const vx0 = (wr.left - cr.left) / cr.width * canvas.width;
+        const vy0 = (wr.top - cr.top) / cr.height * canvas.height;
+        const visW = wr.width / cr.width * canvas.width;
+        const visH = wr.height / cr.height * canvas.height;
+        const x0 = Math.max(0, vx0);
+        const y0 = Math.max(0, vy0);
+        const x1 = Math.min(canvas.width, vx0 + visW);
+        const y1 = Math.min(canvas.height, vy0 + visH);
+        vis.x0 = x0;
+        vis.y0 = y0;
+        vis.x1 = Math.max(x1, x0 + 1);
+        vis.y1 = Math.max(y1, y0 + 1);
+      }
+    }
     const z = cam.zoom;
-    cam.x = Math.min(0, Math.max(cw - cw * z, cam.x));
-    cam.y = Math.min(0, Math.max(ch - ch * z, cam.y));
+    // 画面显示位置 = z * 世界坐标 + cam.x;让世界边缘始终盖住可见窗口
+    const minX = vis.x1 - canvas.width * z;
+    const maxX = vis.x0;
+    cam.x = (minX <= maxX) ? Math.min(maxX, Math.max(minX, cam.x)) : (minX + maxX) / 2;
+    const minY = vis.y1 - canvas.height * z;
+    const maxY = vis.y0;
+    cam.y = (minY <= maxY) ? Math.min(maxY, Math.max(minY, cam.y)) : (minY + maxY) / 2;
+    state.view.vis = vis;
   }
 
   function setZoom(z, anchorX, anchorY) {
@@ -306,13 +366,15 @@
 
   // ---------- 输入(鼠标 + 触屏) ----------
   // 事件 → 画布像素坐标(不经过相机变换,用于平移 / 捏合)
+  // 注:手机端画布会以 cover 方式超出舞台并被裁剪,「inside」以可见舞台区域为准
   function canvasPosFromEvent(e) {
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return null;
+    const wr = wrapEl ? wrapEl.getBoundingClientRect() : r;
     return {
       px: (e.clientX - r.left) / r.width * canvas.width,
       py: (e.clientY - r.top) / r.height * canvas.height,
-      inside: e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom,
+      inside: e.clientX >= wr.left && e.clientX <= wr.right && e.clientY >= wr.top && e.clientY <= wr.bottom,
     };
   }
 
@@ -602,9 +664,11 @@
   function hideOverlay() {
     overlay.className = '';
     overlay.innerHTML = '';
+    document.body.classList.remove('modal-open');
   }
 
   function showWelcome() {
+    document.body.classList.add('modal-open');
     overlay.className = 'show';
     overlay.innerHTML =
       '<div class="card">' +
@@ -628,6 +692,7 @@
 
   function showGameOver() {
     const sim = state.sim;
+    document.body.classList.add('modal-open');
     overlay.className = 'show gameover';
     overlay.innerHTML =
       '<div class="card">' +
@@ -904,6 +969,22 @@
       h = hoverInfoHtml();
     }
     infoPanelEl.innerHTML = h;
+    updateSheetSummary();
+  }
+
+  // 手机底部折叠面板标题栏的摘要文字(当前工具 / 选中对象)
+  function updateSheetSummary() {
+    if (!sheetSummary) return;
+    const v = state.view;
+    let txt = '点击展开';
+    if (v.panMode) txt = '移动视图中';
+    else if (v.tool === 'demolish') txt = '拆除工具';
+    else if (v.tool) {
+      const def = CFG.DEVICES[v.tool];
+      txt = def.name + ' ✦' + buildCost(v.tool);
+    } else if (v.selected) txt = v.selected.def.name;
+    else if (v.selectedCore) txt = '工坊核心';
+    if (sheetSummary.textContent !== txt) sheetSummary.textContent = txt;
   }
 
   // ---------- 事件绑定 ----------
@@ -934,6 +1015,59 @@
     if (tbCancel) tbCancel.addEventListener('click', clearTools);
     if (tbZoomIn) tbZoomIn.addEventListener('click', () => setZoom(state.view.cam.zoom * 1.45));
     if (tbZoomOut) tbZoomOut.addEventListener('click', () => setZoom(state.view.cam.zoom / 1.45));
+
+    // 手机:底部「建造 / 信息」可折叠面板
+    if (sheetToggle && sheetEl) {
+      sheetToggle.addEventListener('click', () => {
+        const collapsed = sheetEl.classList.toggle('collapsed');
+        sheetToggle.setAttribute('aria-expanded', String(!collapsed));
+      });
+    }
+
+    // 手机:「操作」悬浮窗 —— 拖动标题栏移动位置,点 — 收起 / 展开
+    if (tfToggle && touchFloat) {
+      tfToggle.addEventListener('click', () => {
+        const collapsed = touchFloat.classList.toggle('collapsed');
+        tfToggle.textContent = collapsed ? '▾' : '—';
+      });
+    }
+    if (tfHandle && touchFloat && stageEl) {
+      let drag = null;
+      tfHandle.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('#tf-toggle')) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        const fr = touchFloat.getBoundingClientRect();
+        const sr = stageEl.getBoundingClientRect();
+        drag = { id: e.pointerId, dx: e.clientX - fr.left, dy: e.clientY - fr.top, sr: sr };
+        // 切换为像素定位,消除默认的居中偏移
+        touchFloat.style.transform = 'none';
+        touchFloat.style.right = 'auto';
+        touchFloat.style.left = (fr.left - sr.left) + 'px';
+        touchFloat.style.top = (fr.top - sr.top) + 'px';
+        try { tfHandle.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        e.preventDefault();
+      });
+      tfHandle.addEventListener('pointermove', (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const sr = drag.sr;
+        const fr = touchFloat.getBoundingClientRect();
+        let x = e.clientX - sr.left - drag.dx;
+        let y = e.clientY - sr.top - drag.dy;
+        x = Math.max(2, Math.min(sr.width - fr.width - 2, x));
+        y = Math.max(2, Math.min(sr.height - fr.height - 2, y));
+        touchFloat.style.left = x + 'px';
+        touchFloat.style.top = y + 'px';
+      });
+      const endDrag = (e) => { if (drag && (!e || e.pointerId === drag.id)) drag = null; };
+      tfHandle.addEventListener('pointerup', endDrag);
+      tfHandle.addEventListener('pointercancel', endDrag);
+    }
+
+    // 视口变化(旋转屏幕 / 地址栏收起)时重新适配画布
+    window.addEventListener('resize', layoutCanvas);
+    window.addEventListener('orientationchange', () => setTimeout(layoutCanvas, 120));
+    // 禁止 iOS 双指缩放页面
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
 
     // 覆盖层按钮(欢迎 / 重开)
     overlay.addEventListener('click', (e) => {
@@ -1131,6 +1265,7 @@
     buildBuildMenu();
     buildRecipeList();
     bindEvents();
+    layoutCanvas();
     newGame();
     if (location.hash === '#demo') {
       runDemo();

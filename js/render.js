@@ -30,6 +30,54 @@
     { base: '#2a1440', edge: 'rgba(255,190,90,0.65)', rail: 'rgba(255,190,90,0.75)', arrow: '#ffbe5a' },
   ];
 
+  // ---------- 原料图片素材(assets/resource_*.png):矿点优先显示图片,缺失或加载失败时回退为原料字 ----------
+  const RESOURCE_SPRITES = {
+    holyBlood: 'resource_holyBlood.png',
+    lightDust: 'resource_lightDust.png',
+    priestBone: 'resource_priestBone.png',
+    cloudCotton: 'resource_cloudCotton.png',
+    goldenTear: 'resource_goldenTear.png',
+    holyOil: 'resource_holyOil.png',
+    communionBread: 'resource_communionBread.png',
+    sinAsh: 'resource_sinAsh.png',
+  };
+  const SPRITE_CROP = 0.84;   // 素材底部有水印条,绘制时保留上方 84%
+  const SPRITE_CACHE = {};
+
+  function getSprite(file) {
+    if (!file) return null;
+    let e = SPRITE_CACHE[file];
+    if (!e) {
+      e = { img: new Image(), status: 'loading' };
+      e.img.onload = function () { e.status = (e.img.naturalWidth > 0) ? 'loaded' : 'error'; };
+      e.img.onerror = function () { e.status = 'error'; };
+      e.img.src = 'assets/' + file;
+      SPRITE_CACHE[file] = e;
+    }
+    return e.status === 'loaded' ? e.img : null;
+  }
+
+  function countLoadedSprites() {
+    let n = 0;
+    for (const k in SPRITE_CACHE) if (SPRITE_CACHE[k].status === 'loaded') n++;
+    return n;
+  }
+
+  // 以 (cx, cy) 为圆心、r 为半径,圆形裁剪绘制原料图片(裁掉底部水印,取中间方形)
+  function drawResourcePhoto(c, img, cx, cy, r) {
+    const sw = img.naturalWidth || 64;
+    const sh = (img.naturalHeight || 64) * SPRITE_CROP;
+    const side = Math.min(sw, sh);
+    const sx = (sw - side) / 2;
+    const sy = (sh - side) / 2;
+    c.save();
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.clip();
+    c.drawImage(img, sx, sy, side, side, cx - r, cy - r, r * 2, r * 2);
+    c.restore();
+  }
+
   // ============ 通用工具 ============
   // 圆角矩形路径
   function rr(ctx, x, y, w, h, r) {
@@ -157,6 +205,9 @@
       this.fx = [];
       this.producedSeen = {};
       this.lastNow = 0;
+      // 预加载原料图片素材(加载完成后下一帧自动重建静态层,矿点从文字切换为图片)
+      for (const id in RESOURCE_SPRITES) getSprite(RESOURCE_SPRITES[id]);
+      this.resLoadedCount = -1;
     }
 
     setWorld(world) {
@@ -261,7 +312,7 @@
       for (let y = 0; y < CFG.ROWS; y++) {
         for (let x = 0; x < CFG.COLS; x++) {
           const resId = world.getResource(x, y);
-          if (resId) this.drawResourceNode(c, x, y, CFG.RESOURCES[resId]);
+          if (resId) this.drawResourceNode(c, x, y, resId, CFG.RESOURCES[resId]);
         }
       }
       c.restore();
@@ -279,57 +330,92 @@
       c.strokeStyle = 'rgba(210,225,255,0.28)';
       c.lineWidth = 1;
       c.stroke();
+
+      // 记录当前已加载的素材数量(变化时 draw() 会重建静态层)
+      this.resLoadedCount = countLoadedSprites();
     }
 
-    // 矿点:发光晶体盘 + 原料字
-    drawResourceNode(c, x, y, res) {
+    // 矿点:优先显示原料图片素材;图片缺失或加载失败时回退为「发光晶体盘 + 原料字」
+    drawResourceNode(c, x, y, resId, res) {
       const cx = px(x + 0.5);
       const cy = py(y + 0.5);
+      const img = getSprite(RESOURCE_SPRITES[resId]);
       c.save();
-      // 外发光
-      const g = c.createRadialGradient(cx, cy, 2, cx, cy, 24);
-      g.addColorStop(0, res.color + '66');
-      g.addColorStop(1, res.color + '00');
-      c.fillStyle = g;
-      c.beginPath();
-      c.arc(cx, cy, 24, 0, Math.PI * 2);
-      c.fill();
-      // 晶体盘
-      const disc = c.createRadialGradient(cx - 4, cy - 5, 2, cx, cy, 17);
-      disc.addColorStop(0, res.color);
-      disc.addColorStop(0.55, res.dark);
-      disc.addColorStop(1, '#0a0d28');
-      c.fillStyle = disc;
-      c.globalAlpha = 0.92;
-      c.beginPath();
-      c.arc(cx, cy, 16.5, 0, Math.PI * 2);
-      c.fill();
-      c.globalAlpha = 1;
-      c.lineWidth = 2;
-      c.strokeStyle = res.color;
-      c.shadowColor = res.color;
-      c.shadowBlur = 8;
-      c.beginPath();
-      c.arc(cx, cy, 16.5, 0, Math.PI * 2);
-      c.stroke();
-      c.shadowBlur = 0;
-      // 原料字
-      c.font = 'bold 15px "STKaiti","KaiTi","Songti SC",serif';
-      c.textAlign = 'center';
-      c.textBaseline = 'middle';
-      c.lineWidth = 3;
-      c.strokeStyle = 'rgba(6,8,24,0.85)';
-      c.strokeText(res.glyph, cx, cy + 1);
-      c.fillStyle = '#fff8e6';
-      c.fillText(res.glyph, cx, cy + 1);
-      // 闪光小点
-      for (let i = 0; i < 2; i++) {
-        const a = hash01(x, y, i + 5) * Math.PI * 2;
-        const r2 = 8 + hash01(x, y, i + 9) * 5;
-        c.fillStyle = 'rgba(255,255,255,0.75)';
+      if (img) {
+        // 外发光
+        const g = c.createRadialGradient(cx, cy, 2, cx, cy, 25);
+        g.addColorStop(0, res.color + '77');
+        g.addColorStop(1, res.color + '00');
+        c.fillStyle = g;
         c.beginPath();
-        c.arc(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2 - 5, 1.3, 0, Math.PI * 2);
+        c.arc(cx, cy, 25, 0, Math.PI * 2);
         c.fill();
+        // 暗色底圈 + 圆形图片
+        c.fillStyle = '#0a0d28';
+        c.beginPath();
+        c.arc(cx, cy, 18, 0, Math.PI * 2);
+        c.fill();
+        drawResourcePhoto(c, img, cx, cy, 17);
+        // 原料色发光描边
+        c.lineWidth = 2.4;
+        c.strokeStyle = res.color;
+        c.shadowColor = res.color;
+        c.shadowBlur = 9;
+        c.beginPath();
+        c.arc(cx, cy, 17, 0, Math.PI * 2);
+        c.stroke();
+        c.shadowBlur = 0;
+        // 边缘闪光小点
+        for (let i = 0; i < 2; i++) {
+          const a = hash01(x, y, i + 5) * Math.PI * 2 + 0.6;
+          c.fillStyle = 'rgba(255,255,255,0.85)';
+          c.beginPath();
+          c.arc(cx + Math.cos(a) * 18.5, cy + Math.sin(a) * 18.5, 1.4, 0, Math.PI * 2);
+          c.fill();
+        }
+      } else {
+        // ---- 回退:代码绘制的晶体盘 + 原料字 ----
+        const g = c.createRadialGradient(cx, cy, 2, cx, cy, 24);
+        g.addColorStop(0, res.color + '66');
+        g.addColorStop(1, res.color + '00');
+        c.fillStyle = g;
+        c.beginPath();
+        c.arc(cx, cy, 24, 0, Math.PI * 2);
+        c.fill();
+        const disc = c.createRadialGradient(cx - 4, cy - 5, 2, cx, cy, 17);
+        disc.addColorStop(0, res.color);
+        disc.addColorStop(0.55, res.dark);
+        disc.addColorStop(1, '#0a0d28');
+        c.fillStyle = disc;
+        c.globalAlpha = 0.92;
+        c.beginPath();
+        c.arc(cx, cy, 16.5, 0, Math.PI * 2);
+        c.fill();
+        c.globalAlpha = 1;
+        c.lineWidth = 2;
+        c.strokeStyle = res.color;
+        c.shadowColor = res.color;
+        c.shadowBlur = 8;
+        c.beginPath();
+        c.arc(cx, cy, 16.5, 0, Math.PI * 2);
+        c.stroke();
+        c.shadowBlur = 0;
+        c.font = 'bold 15px "STKaiti","KaiTi","Songti SC",serif';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.lineWidth = 3;
+        c.strokeStyle = 'rgba(6,8,24,0.85)';
+        c.strokeText(res.glyph, cx, cy + 1);
+        c.fillStyle = '#fff8e6';
+        c.fillText(res.glyph, cx, cy + 1);
+        for (let i = 0; i < 2; i++) {
+          const a = hash01(x, y, i + 5) * Math.PI * 2;
+          const r2 = 8 + hash01(x, y, i + 9) * 5;
+          c.fillStyle = 'rgba(255,255,255,0.75)';
+          c.beginPath();
+          c.arc(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2 - 5, 1.3, 0, Math.PI * 2);
+          c.fill();
+        }
       }
       c.restore();
     }
@@ -341,6 +427,15 @@
       const dt = Math.min(0.05, Math.max(0, now - (this.lastNow || now)));
       this.lastNow = now;
       const cam = view.cam || { zoom: 1, x: 0, y: 0 };
+
+      // 原料图片素材异步加载完成后,重建静态层(矿点从原料字切换为图片)
+      if (this.world) {
+        const rc = countLoadedSprites();
+        if (rc !== this.resLoadedCount) {
+          this.resLoadedCount = rc;
+          this.buildStatic();
+        }
+      }
 
       ctx.clearRect(0, 0, W, H);
       ctx.save();
@@ -374,8 +469,8 @@
       this.drawFx(ctx);
       drawFloats(ctx, sim);
       ctx.restore();
-      // 顶部提示不随相机缩放,始终显示在屏幕顶部
-      drawToast(ctx, sim);
+      // 顶部提示不随相机缩放,始终显示在可见区域顶部
+      drawToast(ctx, sim, view);
     }
 
     // 深蓝紫星空 + 星云 + 闪烁星星 + 流星 + 云海
@@ -1189,20 +1284,36 @@
     // 钻机图标(工作时轻微震动)
     const jig = state === 'working' ? Math.sin(t * 38 + b.id) * 0.8 : 0;
     drawIcon(ctx, 'extractor', 0, jig, 30, iconColor('extractor'), { glow: state === 'working' ? 6 + pulse * 4 : 0 });
-    // 矿点颜色角标(左下角)
+    // 矿点角标(左下角):优先显示原料图片,缺失或加载失败时回退为原料字
     if (res) {
-      ctx.beginPath();
-      ctx.arc(-T / 2 + 12.5, T / 2 - 12.5, 7, 0, Math.PI * 2);
-      ctx.fillStyle = res.color;
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = 'rgba(8,10,26,0.85)';
-      ctx.stroke();
-      ctx.font = 'bold 10px "Microsoft YaHei","PingFang SC",sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#140e04';
-      ctx.fillText(res.glyph, -T / 2 + 12.5, T / 2 - 11.5);
+      const bx = -T / 2 + 13;
+      const by = T / 2 - 13;
+      const rimg = getSprite(RESOURCE_SPRITES[b.resource]);
+      if (rimg) {
+        ctx.beginPath();
+        ctx.arc(bx, by, 8.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#0a0d28';
+        ctx.fill();
+        drawResourcePhoto(ctx, rimg, bx, by, 8);
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = res.color;
+        ctx.beginPath();
+        ctx.arc(bx, by, 8, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(bx, by, 7, 0, Math.PI * 2);
+        ctx.fillStyle = res.color;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(8,10,26,0.85)';
+        ctx.stroke();
+        ctx.font = 'bold 10px "Microsoft YaHei","PingFang SC",sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#140e04';
+        ctx.fillText(res.glyph, bx, by + 1);
+      }
     }
     // 输出方向箭头
     ctx.save();
@@ -2423,15 +2534,24 @@
     ctx.restore();
   }
 
-  function drawToast(ctx, sim) {
+  function drawToast(ctx, sim, view) {
     if (!sim.msg) return;
+    const cam = (view && view.cam) || { zoom: 1, x: 0, y: 0 };
+    const vis = (view && view.vis) || { x0: 0, y0: 0, x1: W, y1: H };
+    const z = cam.zoom || 1;
+    // 提示条固定显示在当前可见区域的顶部中央(不随相机缩放/裁剪而偏移)
+    const cxWorld = (((vis.x0 + vis.x1) / 2) - cam.x) / z;
+    const topWorld = (vis.y0 - cam.y) / z;
+    const inv = 1 / z;
     ctx.save();
+    ctx.translate(cxWorld, topWorld);
+    ctx.scale(inv, inv);
     ctx.font = 'bold 20px "STKaiti","KaiTi","Songti SC",Georgia,serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const tw = ctx.measureText(sim.msg).width + 52;
     ctx.globalAlpha = Math.min(1, sim.msgTimer / 0.4);
-    rr(ctx, W / 2 - tw / 2, 16, tw, 40, 20);
+    rr(ctx, -tw / 2, 14, tw, 40, 20);
     ctx.fillStyle = 'rgba(8,10,32,0.86)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(150,180,255,0.75)';
@@ -2441,7 +2561,7 @@
     ctx.stroke();
     ctx.shadowBlur = 0;
     ctx.fillStyle = '#fff0c2';
-    ctx.fillText(sim.msg, W / 2, 36);
+    ctx.fillText(sim.msg, 0, 34);
     ctx.restore();
   }
 

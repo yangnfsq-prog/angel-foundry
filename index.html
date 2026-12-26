@@ -54,19 +54,29 @@
           <canvas id="game" width="1600" height="928" aria-label="炽天工坊游戏画面"></canvas>
           <div id="overlay"></div>
         </div>
-        <!-- 触屏工具栏(手机 / 平板显示):替代右键、滚轮与 F 键 -->
-        <div id="touch-bar" aria-label="触屏工具栏">
-          <button id="tb-pan" class="tb-btn" type="button" title="移动视图:拖动平移,双指捏合缩放">✥<span>移动</span></button>
-          <button id="tb-rotate" class="tb-btn" type="button" title="旋转建造朝向">↻<span>旋转</span></button>
-          <button id="tb-demolish" class="tb-btn" type="button" title="拆除工具">✕<span>拆除</span></button>
-          <button id="tb-cancel" class="tb-btn" type="button" title="取消工具 / 回到选择">◎<span>选择</span></button>
-          <button id="tb-zoom-in" class="tb-btn" type="button" title="放大视图">＋</button>
-          <button id="tb-zoom-out" class="tb-btn" type="button" title="缩小视图">－</button>
+        <!-- 操作悬浮窗(手机 / 平板显示):可拖动、可收起;替代右键、滚轮与 F 键 -->
+        <div id="touch-float" class="touch-float" aria-label="操作悬浮窗">
+          <div class="tf-head" id="tf-handle">
+            <span class="tf-title">操作</span>
+            <button id="tf-toggle" class="tf-toggle" type="button" title="收起 / 展开">—</button>
+          </div>
+          <div id="touch-bar" aria-label="触屏工具栏">
+            <button id="tb-pan" class="tb-btn" type="button" title="移动视图:拖动平移,双指捏合缩放">✥<span>移动</span></button>
+            <button id="tb-rotate" class="tb-btn" type="button" title="旋转建造朝向">↻<span>旋转</span></button>
+            <button id="tb-demolish" class="tb-btn" type="button" title="拆除工具">✕<span>拆除</span></button>
+            <button id="tb-cancel" class="tb-btn" type="button" title="取消工具 / 回到选择">◎<span>选择</span></button>
+            <button id="tb-zoom-in" class="tb-btn" type="button" title="放大视图">＋</button>
+            <button id="tb-zoom-out" class="tb-btn" type="button" title="缩小视图">－</button>
+          </div>
         </div>
       </section>
 
-      <!-- 右侧栏:建造菜单 + 信息面板 + 配方速查 + 操作说明 -->
-      <aside id="sidebar">
+      <!-- 右侧栏(桌面)/ 底部可折叠面板(手机):建造菜单 + 信息面板 + 配方速查 + 操作说明 -->
+      <aside id="sidebar" class="collapsed">
+        <button id="sheet-toggle" class="sheet-toggle" type="button" aria-expanded="false" title="展开 / 收起建造与信息面板">
+          <span class="st-icon">🏗</span><span class="st-title">建造 / 信息</span>
+          <span class="st-summary" id="sheet-summary">点击展开</span><span class="st-arrow">▴</span>
+        </button>
         <section class="panel">
           <h2><i>✦</i> 建造</h2>
           <div id="build-menu"></div>
